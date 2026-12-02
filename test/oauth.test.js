@@ -283,7 +283,7 @@ test('parseGrantedServices and summarizeScopes handle delimiters, mixed modes, c
 	const firstFour = Object.values(gServices).slice(0, 4)
 	assert.equal(summarizeScopes(firstFour.flatMap(s => s.scopes.read).join(' '), gServices), '4 (read)')
 	assert.equal(summarizeScopes([...firstFour[0].scopes.write, ...firstFour[1].scopes.write, ...firstFour[2].scopes.read, ...firstFour[3].scopes.read].join(' '), gServices), '4 (2 write, 2 read)')
-	assert.equal(summarizeScopes(Object.values(gServices).flatMap(s => s.scopes.read || []).join(' '), gServices), '21 (read)')
+	assert.equal(summarizeScopes(Object.values(gServices).flatMap(s => s.scopes.read || []).join(' '), gServices), '22 (read)')
 	assert.equal(summarizeScopes(Object.values(gServices).flatMap(s => s.scopes.write || []).join(' '), gServices), 'all (write)')
 	const synthServices = {
 		same: { id: 'same', scopes: { read: ['x'], write: ['x', 'y'] } },
@@ -1059,7 +1059,7 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 		const googleUrl = new URL(providers.google.buildAuthUrl({
 			state: 'st-g',
 			callbackUrl: 'https://jump.example.com/oauth/callback',
-			services: ['drive:read', 'drive:write', 'gmail:read', 'gmail:write', 'youtube:read', 'youtube:write', 'photos:read', 'photos:write', 'meet:read', 'meet:write', 'apps_script:read', 'apps_script:write', 'admin:read', 'admin:write']
+			services: ['drive:read', 'drive:write', 'gmail:read', 'gmail:write', 'youtube:read', 'youtube:write', 'photos:read', 'photos:write', 'meet:read', 'meet:write', 'apps_script:read', 'apps_script:write', 'admin:read', 'admin:write', 'cloud:read', 'cloud:write']
 		}))
 		const gScopes = googleUrl.searchParams.get('scope').split(' ')
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/drive'))
@@ -1078,6 +1078,8 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/script.projects.readonly'))
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/admin.reports.audit.readonly'))
 		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/admin.directory.user.readonly'))
+		assert.ok(gScopes.includes('https://www.googleapis.com/auth/cloud-platform'))
+		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/cloud-platform.read-only'))
 		const readOnlyUrl = new URL(providers.google.buildAuthUrl({
 			state: 'st-g-ro',
 			callbackUrl: 'https://jump.example.com/oauth/callback',

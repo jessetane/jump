@@ -60,7 +60,8 @@ export default {
 			'https://www.googleapis.com/auth/admin.directory.orgunit': ['https://www.googleapis.com/auth/admin.directory.orgunit.readonly'],
 			'https://www.googleapis.com/auth/admin.directory.device.mobile': ['https://www.googleapis.com/auth/admin.directory.device.mobile.readonly'],
 			'https://www.googleapis.com/auth/admin.directory.device.chromeos': ['https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly'],
-			'https://www.googleapis.com/auth/cloud-identity.groups': ['https://www.googleapis.com/auth/cloud-identity.groups.readonly']
+			'https://www.googleapis.com/auth/cloud-identity.groups': ['https://www.googleapis.com/auth/cloud-identity.groups.readonly'],
+			'https://www.googleapis.com/auth/cloud-platform': ['https://www.googleapis.com/auth/cloud-platform.read-only']
 		},
 		services: {
 			drive: {
@@ -292,6 +293,13 @@ export default {
 						'https://www.googleapis.com/auth/apps.licensing',
 						'https://www.googleapis.com/auth/cloud-identity.groups'
 					]
+				}
+			},
+			cloud: {
+				name: 'Google Cloud',
+				scopes: {
+					read: ['https://www.googleapis.com/auth/cloud-platform.read-only'],
+					write: ['https://www.googleapis.com/auth/cloud-platform']
 				}
 			}
 		}
