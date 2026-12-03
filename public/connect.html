@@ -9,7 +9,7 @@
 			.subtitle,
 			#app-name-group,
 			#auth-url-warning,
-			#link-session-list,
+			#link-session-group,
 			#submit-btn {
 				width: 100%;
 				max-width: 432px;
@@ -168,13 +168,11 @@
 					</table>
 				</div>
 				<div id="auth-url-warning" role="alert"></div>
-				<div class="app-list" id="link-session-list">
-					<div class="app-list-title">Link to session</div>
+				<div class="check-group" id="link-session-group">
 					<input type="hidden" id="link-session-hidden" name="link" value="0">
-					<label class="app-item">
+					<label class="check-label">
 						<input type="checkbox" id="link-session" name="link" value="1" checked>
-						<span id="link-session-name">Current Session</span>
-						<span class="app-meta">current</span>
+						<span id="link-session-label">Link to current session</span>
 					</label>
 				</div>
 				<button type="submit" id="submit-btn">Authorize with Google</button>
@@ -282,15 +280,15 @@
 				const syncWarning = () => updateAuthUrlWarning(warningConfig, scopeByToken, warningEl, provider.name, impliedScopes)
 				if (formEl) formEl.action = '/providers/' + provider.id + '/consent'
 				if (submitEl) submitEl.textContent = 'Authorize with ' + provider.name
-				const linkListEl = document.getElementById('link-session-list')
+				const linkGroupEl = document.getElementById('link-session-group')
 				const linkHiddenEl = document.getElementById('link-session-hidden')
 				const linkCheckboxEl = document.getElementById('link-session')
-				const linkNameEl = document.getElementById('link-session-name')
+				const linkLabelEl = document.getElementById('link-session-label')
 				if (params.reauth_app_id) {
 					const nameGroup = document.getElementById('app-name-group')
 					if (subtitleEl) subtitleEl.textContent = 'Renew ' + provider.name + ' credentials'
 					if (nameGroup) nameGroup.style.display = 'none'
-					if (linkListEl) linkListEl.style.display = 'none'
+					if (linkGroupEl) linkGroupEl.style.display = 'none'
 					if (linkHiddenEl) linkHiddenEl.disabled = true
 					if (linkCheckboxEl) linkCheckboxEl.disabled = true
 				} else {
@@ -303,7 +301,7 @@
 						const nameInput = document.getElementById('app-name')
 						if (nameInput) nameInput.value = params.app_name || params.name
 					}
-					if (linkNameEl && initData.sessionName) linkNameEl.textContent = initData.sessionName
+					if (linkLabelEl && initData.sessionName) linkLabelEl.textContent = 'Link to current session (' + initData.sessionName + ')'
 					if (linkCheckboxEl) linkCheckboxEl.checked = initData.link !== false
 				}
 				const userSelectedTokens = new Set()

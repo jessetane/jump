@@ -134,12 +134,10 @@
 						<div class="hint">Supports a bearer string or object with bearer, basic, headers, and query.</div>
 					</div>
 				</div>
-				<div class="app-list" id="link-session-list">
-					<div class="app-list-title">Link to session</div>
-					<label class="app-item">
+				<div class="check-group" id="link-session-group">
+					<label class="check-label">
 						<input type="checkbox" id="link-session" name="link" checked>
-						<span id="link-session-name">Current Session</span>
-						<span class="app-meta">current</span>
+						<span id="link-session-label">Link to current session</span>
 					</label>
 				</div>
 				<button type="submit" id="submit-btn">Connect App</button>
@@ -281,19 +279,19 @@
 				if (providerEl && initData.provider) providerEl.value = initData.provider
 				if (nameEl && initData.name) nameEl.value = initData.name
 				if (baseUrlEl && initData.baseUrl) baseUrlEl.value = initData.baseUrl
-				const linkListEl = document.getElementById('link-session-list')
+				const linkGroupEl = document.getElementById('link-session-group')
 				const linkCheckboxEl = document.getElementById('link-session')
-				const linkNameEl = document.getElementById('link-session-name')
+				const linkLabelEl = document.getElementById('link-session-label')
 				if (initData.updateMode) {
 					if (providerEl) providerEl.readOnly = true
 					if (subtitleEl) subtitleEl.textContent = 'Update ' + (initData.name || initData.provider || 'app') + ' credentials'
 					if (submitEl) submitEl.textContent = 'Update Credentials'
-					if (linkListEl) linkListEl.style.display = 'none'
+					if (linkGroupEl) linkGroupEl.style.display = 'none'
 				} else {
 					if (initData.provider && subtitleEl) {
 						subtitleEl.textContent = 'Connect ' + (initData.name || initData.provider) + ' credentials'
 					}
-					if (linkNameEl && initData.sessionName) linkNameEl.textContent = initData.sessionName
+					if (linkLabelEl && initData.sessionName) linkLabelEl.textContent = 'Link to current session (' + initData.sessionName + ')'
 					if (linkCheckboxEl) linkCheckboxEl.checked = initData.link !== false
 				}
 				updateProviderHint()
