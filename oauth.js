@@ -4,7 +4,7 @@ import * as api from './api/index.js'
 import * as db from './db/index.js'
 import { getProvider, isValidProviderId, isOauthProviderAllowed, listOauthProviders, requireOauthProvider, parseGrantedServices, summarizeScopes, normalizeServiceSelections } from './providers/index.js'
 import { assertSsoLogin, assertSsoLink, shouldClaimUnscoped } from './sso.js'
-import { APP_NAME, escapeHtml, getBody, getBaseUrl, getClientIp, httpError, isJsonMime, optionalString, parseJsonObject, redirect, searchParamsToObject, sendHtml, sendJson, sendText, isLoopbackHost } from './util.js'
+import { APP_NAME, escapeHtml, getBody, getBaseUrl, getClientIp, httpError, isJsonMime, optionalString, parseJsonObject, redirect, requireBoolean, searchParamsToObject, sendHtml, sendJson, sendText, isLoopbackHost } from './util.js'
 
 export {
 	handleOauth,
@@ -730,7 +730,25 @@ function getOwnedApp (session, appId, { providerId = null, type = null } = {}) {
 	return app
 }
 
-const STATIC_CONNECT_KEYS = ['code', 'provider', 'name', 'baseUrl', 'credentials']
+function connectLinkInit ({ setup, session, existingApp }) {
+	if (existingApp) return {}
+	return {
+		sessionName: session.name || 'Current Session',
+		link: setup.link ?? true
+	}
+}
+
+function resolveConnectLink (rawLink, setup, existingApp) {
+	if (existingApp) {
+		if (rawLink !== undefined) {
+			throw httpError(400, 'link cannot be used when updating an existing app')
+		}
+		return false
+	}
+	return requireBoolean(rawLink, 'link', setup.link ?? true)
+}
+
+const STATIC_CONNECT_KEYS = ['code', 'provider', 'name', 'baseUrl', 'credentials', 'link']
 
 function handleStaticConnectGet (res, query) {
 	const code = query.code || ''
@@ -751,12 +769,14 @@ function handleStaticConnectGet (res, query) {
 		updateMode: Boolean(existingApp),
 		provider: providerId,
 		name: existingApp ? (existingApp.name || '') : (setup.name || ''),
-		baseUrl: existingApp ? (existingApp.baseUrl || providerDef?.baseUrl || '') : (setup.baseUrl || providerDef?.baseUrl || '')
+		baseUrl: existingApp ? (existingApp.baseUrl || providerDef?.baseUrl || '') : (setup.baseUrl || providerDef?.baseUrl || ''),
+		...connectLinkInit(ctx)
 	}
 	sendInitHtml(res, STATIC_CONNECT_HTML, initData)
 }
 
 function validateStaticSubmission (body, setup, existingApp) {
+	const shouldLink = resolveConnectLink(body.link, setup, existingApp)
 	let provider
 	if (existingApp) {
 		if (body.provider !== undefined && body.provider !== null && String(body.provider).trim()) {
@@ -781,7 +801,7 @@ function validateStaticSubmission (body, setup, existingApp) {
 		baseUrl: rawBaseUrl,
 		providerDef
 	})
-	return { providerDef, cleanName, credentials, baseUrl }
+	return { providerDef, cleanName, credentials, baseUrl, link: shouldLink }
 }
 
 async function handleStaticConnectPost (req, res) {
@@ -817,7 +837,7 @@ async function handleStaticConnectPost (req, res) {
 		return
 	}
 	const { setup, session: activeSession, existingApp: target, validated } = consumed
-	const { providerDef, cleanName, credentials, baseUrl } = validated
+	const { providerDef, cleanName, credentials, baseUrl, link: shouldLink } = validated
 	const isUpdate = Boolean(target)
 	let appId
 	let appName
@@ -836,19 +856,24 @@ async function handleStaticConnectPost (req, res) {
 			credentials,
 			policy: setup.policy ?? null
 		})
-		db.links.create({ sessionId: activeSession.id, appId: created.id })
+		if (shouldLink) {
+			db.links.create({ sessionId: activeSession.id, appId: created.id })
+		}
 		appId = created.id
 	}
 	sendJson(res, {
 		connected: true,
 		updated: isUpdate,
+		...(!isUpdate && { linked: shouldLink }),
 		appId,
 		provider: providerDef.id,
 		title: isUpdate ? `${providerDef.name} Updated` : `${providerDef.name} Connected`,
 		subtitle: isUpdate ? `${appName} credentials updated` : `Connected ${appName}`,
 		detail: isUpdate
 			? 'Linked sessions will use the updated credentials automatically.'
-			: 'You can close this window and return to your agent.'
+			: (shouldLink
+				? `Linked to "${activeSession.name || 'Current Session'}". You can close this window and return to your agent.`
+				: 'Saved without linking to your current session. You can close this window and return to your agent.')
 	}, 200, { 'cache-control': 'no-store' })
 }
 
@@ -905,6 +930,7 @@ async function handleProviderConnect (req, res, query, providerName = 'google', 
 	const initData = {
 		params: resolvedParams,
 		provider: { id: provider.id, name: provider.name },
+		...connectLinkInit(ctx),
 		...(provider.services && {
 			services: Object.values(provider.services).map(s => ({
 				id: s.id,
@@ -965,6 +991,7 @@ async function handleProviderConsent (req, res, providerName = 'google') {
 	}
 	const { setup, session, existingApp } = loaded
 	const reauthAppId = setup.reauthAppId || null
+	const shouldLink = resolveConnectLink(params.has('link') ? params.getAll('link').at(-1) : undefined, setup, existingApp)
 	const rawAppName = params.has('app_name')
 		? params.get('app_name')
 		: (params.has('name') ? params.get('name') : (setup.name || ''))
@@ -980,6 +1007,7 @@ async function handleProviderConsent (req, res, providerName = 'google') {
 		setupStateId: setup.id,
 		name,
 		policy: setup.policy ?? null,
+		...(!reauthAppId && { link: shouldLink }),
 		provider: provider.id,
 		ip
 	})
@@ -1170,14 +1198,20 @@ async function handleCallback (req, res, query) {
 		scopes: scopes || null,
 		policy: oauthState.policy ?? null
 	})
-	db.links.create({
-		sessionId: session.id,
-		appId: appRecord.id
-	})
+	const shouldLink = oauthState.link !== false
+	if (shouldLink) {
+		db.links.create({
+			sessionId: session.id,
+			appId: appRecord.id
+		})
+	}
+	const detailHtml = shouldLink
+		? `<p class="subtitle">Linked to <strong>${escapeHtml(session.name || 'Current Session')}</strong>. You can close this window and return to your agent.</p>`
+		: `<p class="subtitle">Saved without linking to your current session. You can close this window and return to your agent.</p>`
 	sendHtml(res, renderCardPage(
 		`${provider.name} Connected`,
 		`Connected <strong>${escapeHtml(account)}</strong>`,
-		`<p class="subtitle">You can close this window and return to your agent.</p>`
+		detailHtml
 	))
 }
 

@@ -526,8 +526,8 @@ function normalizeCredentials (raw) {
 
 async function connectApp (token, opts = {}, appUrl) {
 	const session = requireAdmin(token)
-	assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy'])
-	let { provider, type, name, credentials, baseUrl, appId, services, policy } = opts || {}
+	assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'link'])
+	let { provider, type, name, credentials, baseUrl, appId, services, policy, link } = opts || {}
 	provider = provider === undefined || provider === null ? null : requireValidProviderId(provider)
 	let appType = requireAppType(type)
 	const cleanName = optionalString(name, 'name')
@@ -538,6 +538,7 @@ async function connectApp (token, opts = {}, appUrl) {
 			throw httpError(400, policyCheck.error)
 		}
 	}
+	const shouldLink = requireBoolean(link, 'link', true)
 	let existingApp = null
 	if (appId !== undefined) {
 		existingApp = requireApp(session.userId, appId, { allowShare: false })
@@ -550,6 +551,9 @@ async function connectApp (token, opts = {}, appUrl) {
 		}
 		if (name !== undefined || credentials !== undefined || baseUrl !== undefined || policy !== undefined) {
 			throw httpError(400, 'Cannot pass name, credentials, baseUrl, or policy with appId in connect_app; use update_app instead')
+		}
+		if (link !== undefined) {
+			throw httpError(400, 'Cannot pass link with appId in connect_app')
 		}
 		provider = existingApp.provider
 		appType = existingApp.type
@@ -594,6 +598,7 @@ async function connectApp (token, opts = {}, appUrl) {
 			name: cleanName,
 			services: resolvedServices,
 			policy: appPolicy,
+			...(!appId && { link: shouldLink }),
 			ttl: 10 * 60 * 1000
 		})
 		return {
@@ -615,6 +620,7 @@ async function connectApp (token, opts = {}, appUrl) {
 			name: existingApp ? existingApp.name : cleanName,
 			baseUrl: existingApp ? (existingApp.baseUrl || null) : validatedBase,
 			policy: appPolicy,
+			...(!appId && { link: shouldLink }),
 			ttl: 10 * 60 * 1000
 		})
 		return {
@@ -640,6 +646,9 @@ async function connectApp (token, opts = {}, appUrl) {
 		credentials: creds,
 		policy: appPolicy
 	})
+	if (shouldLink) {
+		db.links.create({ sessionId: session.id, appId: app.id })
+	}
 	return {
 		connected: true,
 		app: formatApp(app)

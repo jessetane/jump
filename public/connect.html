@@ -9,6 +9,7 @@
 			.subtitle,
 			#app-name-group,
 			#auth-url-warning,
+			#link-session-list,
 			#submit-btn {
 				width: 100%;
 				max-width: 432px;
@@ -167,6 +168,15 @@
 					</table>
 				</div>
 				<div id="auth-url-warning" role="alert"></div>
+				<div class="app-list" id="link-session-list">
+					<div class="app-list-title">Link to session</div>
+					<input type="hidden" id="link-session-hidden" name="link" value="0">
+					<label class="app-item">
+						<input type="checkbox" id="link-session" name="link" value="1" checked>
+						<span id="link-session-name">Current Session</span>
+						<span class="app-meta">current</span>
+					</label>
+				</div>
 				<button type="submit" id="submit-btn">Authorize with Google</button>
 			</form>
 		</div>
@@ -272,10 +282,17 @@
 				const syncWarning = () => updateAuthUrlWarning(warningConfig, scopeByToken, warningEl, provider.name, impliedScopes)
 				if (formEl) formEl.action = '/providers/' + provider.id + '/consent'
 				if (submitEl) submitEl.textContent = 'Authorize with ' + provider.name
+				const linkListEl = document.getElementById('link-session-list')
+				const linkHiddenEl = document.getElementById('link-session-hidden')
+				const linkCheckboxEl = document.getElementById('link-session')
+				const linkNameEl = document.getElementById('link-session-name')
 				if (params.reauth_app_id) {
 					const nameGroup = document.getElementById('app-name-group')
 					if (subtitleEl) subtitleEl.textContent = 'Renew ' + provider.name + ' credentials'
 					if (nameGroup) nameGroup.style.display = 'none'
+					if (linkListEl) linkListEl.style.display = 'none'
+					if (linkHiddenEl) linkHiddenEl.disabled = true
+					if (linkCheckboxEl) linkCheckboxEl.disabled = true
 				} else {
 					if (subtitleEl) {
 						subtitleEl.textContent = services.length > 0
@@ -286,6 +303,8 @@
 						const nameInput = document.getElementById('app-name')
 						if (nameInput) nameInput.value = params.app_name || params.name
 					}
+					if (linkNameEl && initData.sessionName) linkNameEl.textContent = initData.sessionName
+					if (linkCheckboxEl) linkCheckboxEl.checked = initData.link !== false
 				}
 				const userSelectedTokens = new Set()
 				if (params.services) {
@@ -359,7 +378,7 @@
 				}
 				const hiddenContainer = document.getElementById('hidden-inputs')
 				for (const [key, value] of Object.entries(params)) {
-					if (key === 'services' || key === 'app_name' || key === 'name' || key === 'reauth_app_id') continue
+					if (key === 'services' || key === 'app_name' || key === 'name' || key === 'reauth_app_id' || key === 'link') continue
 					const input = document.createElement('input')
 					input.type = 'hidden'
 					input.name = key

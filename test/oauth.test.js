@@ -544,6 +544,72 @@ test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, 
 		const createdApp = db.apps.listByUserId(adminSess.userId).find(t => t.type === 'oauth' && t.name === 'Work Google')
 		assert.equal(createdApp?.account, 'connected-ui@example.com')
 		assert.ok(db.links.listBySessionId(adminSess.id).some(l => l.appId === createdApp.id), 'connect flow auto-links new OAuth app')
+		const optOutConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'google', name: 'Unlinked Google', link: false })).content[0].text)
+		const optOutUrl = new URL(optOutConnect.connectUrl)
+		const optOutCode = optOutUrl.searchParams.get('code')
+		const optOutHtml = await (await origFetch(`${baseUrl()}${optOutUrl.pathname}${optOutUrl.search}`)).text()
+		const optOutInit = JSON.parse(optOutHtml.match(/const initData = (\{[^\n]+\})/)[1])
+		assert.equal(optOutInit.link, false)
+		assert.equal(optOutInit.sessionName, 'Test Session')
+		assert.equal((await origFetch(`${baseUrl()}/providers/google/consent`, {
+			method: 'POST',
+			headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ code: optOutCode, link: 'bogus' }).toString(),
+			redirect: 'manual'
+		})).status, 400)
+		const optOutForm = new URLSearchParams({ code: optOutCode, app_name: 'Unlinked Google' })
+		optOutForm.append('link', '0')
+		const optOutConsent = await origFetch(`${baseUrl()}/providers/google/consent`, {
+			method: 'POST',
+			headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+			body: optOutForm.toString(),
+			redirect: 'manual'
+		})
+		assert.equal(optOutConsent.status, 302)
+		const optOutState = new URL(optOutConsent.headers.get('location')).searchParams.get('state')
+		returnedEmail = 'unlinked-ui@example.com'
+		const optOutCallback = await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${optOutState}`)
+		assert.equal(optOutCallback.status, 200)
+		assert.match(await optOutCallback.text(), /without linking/)
+		const unlinkedOauth = db.apps.listByUserId(adminSess.userId).find(t => t.type === 'oauth' && t.name === 'Unlinked Google')
+		assert.ok(unlinkedOauth)
+		assert.equal(db.links.listBySessionId(adminSess.id).some(l => l.appId === unlinkedOauth.id), false, 'unchecked browser OAuth connect must not link app')
+		const reEnableConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'google', name: 'Re-enabled Google', link: false })).content[0].text)
+		const reEnableForm = new URLSearchParams({ code: new URL(reEnableConnect.connectUrl).searchParams.get('code'), app_name: 'Re-enabled Google' })
+		reEnableForm.append('link', '0')
+		reEnableForm.append('link', '1')
+		const reEnableConsent = await origFetch(`${baseUrl()}/providers/google/consent`, {
+			method: 'POST',
+			headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+			body: reEnableForm.toString(),
+			redirect: 'manual'
+		})
+		assert.equal(reEnableConsent.status, 302)
+		const reEnableState = new URL(reEnableConsent.headers.get('location')).searchParams.get('state')
+		returnedEmail = 'reenabled-ui@example.com'
+		assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${reEnableState}`)).status, 200)
+		const reEnabledOauth = db.apps.listByUserId(adminSess.userId).find(t => t.type === 'oauth' && t.name === 'Re-enabled Google')
+		assert.ok(db.links.listBySessionId(adminSess.id).some(l => l.appId === reEnabledOauth.id), 'checking link box in browser OAuth overrides link: false default')
+		const reauthUnlinked = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: unlinkedOauth.id })).content[0].text)
+		const reauthUnlinkedCode = new URL(reauthUnlinked.connectUrl).searchParams.get('code')
+		const reauthUnlinkedInit = JSON.parse((await (await origFetch(`${baseUrl()}${new URL(reauthUnlinked.connectUrl).pathname}${new URL(reauthUnlinked.connectUrl).search}`)).text()).match(/const initData = (\{[^\n]+\})/)[1])
+		assert.equal('link' in reauthUnlinkedInit, false, 'reauth initData must not expose link option')
+		assert.equal((await origFetch(`${baseUrl()}/providers/google/consent`, {
+			method: 'POST',
+			headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ code: reauthUnlinkedCode, link: '1' }).toString(),
+			redirect: 'manual'
+		})).status, 400)
+		const reauthUnlinkedConsent = await origFetch(`${baseUrl()}/providers/google/consent`, {
+			method: 'POST',
+			headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ code: reauthUnlinkedCode }).toString(),
+			redirect: 'manual'
+		})
+		const reauthUnlinkedState = new URL(reauthUnlinkedConsent.headers.get('location')).searchParams.get('state')
+		returnedEmail = 'unlinked-ui@example.com'
+		assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${reauthUnlinkedState}`)).status, 200)
+		assert.equal(db.links.listBySessionId(adminSess.id).some(l => l.appId === unlinkedOauth.id), false, 'reauth leaves unlinked app unlinked')
 	})
 	await withEnv({ OAUTH_TIMEOUT_MS: '25' }, async () => {
 		const expiredApp = db.apps.update(app.id, { expiresAt: Date.now() - 1000 })
@@ -859,7 +925,9 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 		updateMode: false,
 		provider: 'stripe',
 		name: 'Billing Prod',
-		baseUrl: 'https://api.stripe.com'
+		baseUrl: 'https://api.stripe.com',
+		sessionName: 'Test Session',
+		link: true
 	})
 	const crossOriginRes = await req('POST', '/apps/connect', {
 		headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
@@ -926,6 +994,11 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 		body: { code: rotateCode, provider: 'anthropic', baseUrl: 'https://api.anthropic.com', credentials: 'sk_new' }
 	})
 	assert.equal(changeProviderErr.status, 400)
+	const updateLinkErr = await req('POST', '/apps/connect', {
+		headers: { 'content-type': 'application/json', origin: baseUrl() },
+		body: { code: rotateCode, credentials: 'sk_new', link: false }
+	})
+	assert.equal(updateLinkErr.status, 400)
 	const rotatePreserve = await req('POST', '/apps/connect', {
 		headers: { 'content-type': 'application/json', origin: baseUrl() },
 		body: { code: rotateCode, credentials: 'sk_rotated_preserve' }
@@ -957,6 +1030,48 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	assert.equal(updatedStripe.credentials.headers['x-api-key'], 'sk_rotated')
 	assert.equal(updatedStripe.credentials.headers.authorization, undefined)
 	assert.equal(updatedStripe.credentials.query.api_version, '2026-01-01')
+	const staticNoLinkStart = JSON.parse((await mcp(adminSess.token, 'admin', {
+		action: 'connect_app',
+		provider: 'stripe',
+		name: 'Unlinked Static',
+		baseUrl: 'https://api.stripe.com',
+		link: false
+	})).content[0].text)
+	const staticNoLinkCode = new URL(staticNoLinkStart.connectUrl).searchParams.get('code')
+	const staticNoLinkInit = parseInit((await req('GET', `/apps/connect?code=${encodeURIComponent(staticNoLinkCode)}`)).text)
+	assert.equal(staticNoLinkInit.link, false)
+	assert.equal(staticNoLinkInit.sessionName, 'Test Session')
+	assert.equal((await req('POST', '/apps/connect', {
+		headers: { 'content-type': 'application/json', origin: baseUrl() },
+		body: { code: staticNoLinkCode, credentials: 'sk_bad_link', link: 'bogus' }
+	})).status, 400)
+	const staticNoLinkRes = await req('POST', '/apps/connect', {
+		headers: { 'content-type': 'application/json', origin: baseUrl() },
+		body: { code: staticNoLinkCode, credentials: 'sk_static_unlinked', link: false }
+	})
+	assert.equal(staticNoLinkRes.status, 200)
+	assert.equal(staticNoLinkRes.data.linked, false)
+	assert.equal(db.links.listBySessionId(adminSess.id).some(l => l.appId === staticNoLinkRes.data.appId), false, 'static browser connect respects link: false')
+	const staticOverrideStart = JSON.parse((await mcp(adminSess.token, 'admin', {
+		action: 'connect_app',
+		provider: 'stripe',
+		name: 'Override Static',
+		baseUrl: 'https://api.stripe.com',
+		link: false
+	})).content[0].text)
+	const staticOverrideRes = await req('POST', '/apps/connect', {
+		headers: { 'content-type': 'application/json', origin: baseUrl() },
+		body: { code: new URL(staticOverrideStart.connectUrl).searchParams.get('code'), credentials: 'sk_static_linked', link: true }
+	})
+	assert.equal(staticOverrideRes.status, 200)
+	assert.equal(staticOverrideRes.data.linked, true)
+	assert.ok(db.links.listBySessionId(adminSess.id).some(l => l.appId === staticOverrideRes.data.appId), 'static browser POST link: true overrides link: false setup')
+	const rotateUnlinkedStart = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: staticNoLinkRes.data.appId })).content[0].text)
+	await req('POST', '/apps/connect', {
+		headers: { 'content-type': 'application/json', origin: baseUrl() },
+		body: { code: new URL(rotateUnlinkedStart.connectUrl).searchParams.get('code'), credentials: 'sk_static_unlinked_v2' }
+	})
+	assert.equal(db.links.listBySessionId(adminSess.id).some(l => l.appId === staticNoLinkRes.data.appId), false, 'rotating unlinked static app preserves unlinked state')
 	const listedApps = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'list_apps' })).content[0].text).apps
 	const listedStripe = listedApps.find(a => a.id === createdStripe.id)
 	assert.equal('account' in listedStripe, false, 'list_apps must omit account on static apps')

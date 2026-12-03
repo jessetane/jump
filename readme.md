@@ -119,7 +119,7 @@ For headless or embedded installations, pass a bearer token (from `create_sessio
 	* `update_session` - Rename a session, toggle `admin`, or rotate its token.
 	* `revoke_session` - Revoke the current session, a specific session, or `allOthers`.
 	* `list_apps` - List connected and shared apps.
-	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy (returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`).
+	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy and `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`).
 	* `update_app` - Update an app's name, `baseUrl`, static credentials, or policy.
 	* `disconnect_app` - Remove an app (and revoke its upstream OAuth token).
 	* `share_app` - Share an owned app with another user under an optional ceiling policy.

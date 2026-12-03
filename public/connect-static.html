@@ -134,6 +134,14 @@
 						<div class="hint">Supports a bearer string or object with bearer, basic, headers, and query.</div>
 					</div>
 				</div>
+				<div class="app-list" id="link-session-list">
+					<div class="app-list-title">Link to session</div>
+					<label class="app-item">
+						<input type="checkbox" id="link-session" name="link" checked>
+						<span id="link-session-name">Current Session</span>
+						<span class="app-meta">current</span>
+					</label>
+				</div>
 				<button type="submit" id="submit-btn">Connect App</button>
 			</form>
 		</div>
@@ -226,19 +234,23 @@
 				submitBtn.disabled = true
 				submitBtn.textContent = 'Saving...'
 				try {
+					const payload = {
+						code: document.getElementById('code').value,
+						provider: document.getElementById('provider').value,
+						name: document.getElementById('app-name').value,
+						baseUrl: document.getElementById('base-url').value,
+						credentials
+					}
+					if (!initData.updateMode) {
+						payload.link = Boolean(document.getElementById('link-session')?.checked)
+					}
 					const res = await fetch('/apps/connect', {
 						method: 'POST',
 						headers: {
 							'content-type': 'application/json',
 							accept: 'application/json'
 						},
-						body: JSON.stringify({
-							code: document.getElementById('code').value,
-							provider: document.getElementById('provider').value,
-							name: document.getElementById('app-name').value,
-							baseUrl: document.getElementById('base-url').value,
-							credentials
-						})
+						body: JSON.stringify(payload)
 					})
 					const data = await res.json().catch(() => ({}))
 					if (!res.ok) {
@@ -269,12 +281,20 @@
 				if (providerEl && initData.provider) providerEl.value = initData.provider
 				if (nameEl && initData.name) nameEl.value = initData.name
 				if (baseUrlEl && initData.baseUrl) baseUrlEl.value = initData.baseUrl
+				const linkListEl = document.getElementById('link-session-list')
+				const linkCheckboxEl = document.getElementById('link-session')
+				const linkNameEl = document.getElementById('link-session-name')
 				if (initData.updateMode) {
 					if (providerEl) providerEl.readOnly = true
 					if (subtitleEl) subtitleEl.textContent = 'Update ' + (initData.name || initData.provider || 'app') + ' credentials'
 					if (submitEl) submitEl.textContent = 'Update Credentials'
-				} else if (initData.provider && subtitleEl) {
-					subtitleEl.textContent = 'Connect ' + (initData.name || initData.provider) + ' credentials'
+					if (linkListEl) linkListEl.style.display = 'none'
+				} else {
+					if (initData.provider && subtitleEl) {
+						subtitleEl.textContent = 'Connect ' + (initData.name || initData.provider) + ' credentials'
+					}
+					if (linkNameEl && initData.sessionName) linkNameEl.textContent = initData.sessionName
+					if (linkCheckboxEl) linkCheckboxEl.checked = initData.link !== false
 				}
 				updateProviderHint()
 				setAuthMode(authTypeEl.value)

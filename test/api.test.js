@@ -244,11 +244,15 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 		{ action: 'connect_app', appId: app.id, account: 'x@example.com' },
 		{ action: 'connect_app', appId: app.id, baseUrl: 'https://www.googleapis.com' },
 		{ action: 'connect_app', appId: app.id, policy: [] },
+		{ action: 'connect_app', appId: app.id, link: false },
 		{ action: 'connect_app', provider: 'stripe', credentials: 'sk_test', baseUrl: 'https://api.stripe.com', policy: 'bad' },
+		{ action: 'connect_app', provider: 'stripe', credentials: 'sk_test', baseUrl: 'https://api.stripe.com', link: 'bogus' },
+		{ action: 'connect_app', provider: 'google', link: 123 },
 		{ action: 'connect_app', appId: staticStripe.id, type: 'oauth' },
 		{ action: 'connect_app', appId: staticStripe.id, name: 'X' },
 		{ action: 'connect_app', appId: staticStripe.id, credentials: 'x' },
 		{ action: 'connect_app', appId: staticStripe.id, services: ['read'] },
+		{ action: 'connect_app', appId: staticStripe.id, link: true },
 		{ action: 'connect_app', provider: 'stripe', type: 'oauth' },
 		{ action: 'connect_app', provider: 'google', type: 'oauth', credentials: 'x' },
 		{ action: 'connect_app', provider: 'google', baseUrl: 'https://www.googleapis.com' },
@@ -330,6 +334,12 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	const cookieAppRes = await req('POST', '/api/apps', { token: session.token, body: { provider: 'stripe', credentials: { headers: { Cookie: 'sid=abc123' } }, baseUrl: 'https://api.stripe.com' } })
 	assert.equal(cookieAppRes.status, 201)
 	assert.deepEqual(db.apps.get(cookieAppRes.data.app.id).credentials.headers, { cookie: 'sid=abc123' })
+	assert.ok(db.links.listBySessionId(session.id).some(l => l.appId === cookieAppRes.data.app.id), 'inline static connect_app links to calling session by default')
+	const unlinkedInline = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'stripe', credentials: 'sk_unlinked', baseUrl: 'https://api.stripe.com', link: false })).content[0].text).app
+	assert.equal(db.links.listBySessionId(session.id).some(l => l.appId === unlinkedInline.id), false, 'inline static connect_app respects link: false')
+	const unlinkedRest = await req('POST', '/api/apps', { token: session.token, body: { provider: 'stripe', credentials: 'sk_rest_unlinked', baseUrl: 'https://api.stripe.com', link: false } })
+	assert.equal(unlinkedRest.status, 201)
+	assert.equal(db.links.listBySessionId(session.id).some(l => l.appId === unlinkedRest.data.app.id), false, 'REST POST /api/apps respects link: false')
 	const spaceBasic = await req('POST', '/api/apps', { token: session.token, body: { provider: 'stripe', credentials: { basic: ' user:pass ' }, baseUrl: 'https://api.stripe.com' } })
 	assert.equal(spaceBasic.status, 201)
 	assert.equal(db.apps.get(spaceBasic.data.app.id).credentials.headers.authorization, `Basic ${Buffer.from(' user:pass ').toString('base64')}`)

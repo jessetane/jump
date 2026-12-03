@@ -49,6 +49,7 @@ function formatState (row, rawState = null) {
 		services: Array.isArray(meta.services) ? meta.services : null,
 		baseUrl: meta.baseUrl || null,
 		policy: meta.policy !== undefined ? meta.policy : null,
+		link: typeof meta.link === 'boolean' ? meta.link : null,
 		sessionId: meta.sessionId || null,
 		provider: meta.provider || null,
 		ip: meta.ip || null,
@@ -111,6 +112,7 @@ function createState (opts = {}) {
 		services = null,
 		baseUrl = null,
 		policy = null,
+		link = null,
 		sessionId = null,
 		provider = null,
 		ip = null,
@@ -136,6 +138,7 @@ function createState (opts = {}) {
 			...(Array.isArray(services) && { services }),
 			...(baseUrl && { baseUrl }),
 			...(policy !== null && { policy }),
+			...(typeof link === 'boolean' && { link }),
 			sessionId,
 			provider: provider && provider !== 'self' ? provider : null,
 			ip
