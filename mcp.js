@@ -241,12 +241,11 @@ function formatError (err, toolName = 'tool') {
 	}
 }
 
-async function executeTool (name, args = {}, token, appUrl) {
-	if (!name || typeof name !== 'string') {
-		console.warn('[mcp] tools/call rejected: Missing tool name')
-		return { isError: true, content: [{ type: 'text', text: 'Tool name is required' }] }
-	}
+async function executeTool (name, args = {}, auth, appUrl) {
 	try {
+		if (!name || typeof name !== 'string') {
+			throw httpError(400, 'Tool name is required')
+		}
 		if (args !== undefined && !isPlainObject(args)) {
 			throw httpError(400, 'Tool arguments must be an object')
 		}
@@ -255,28 +254,24 @@ async function executeTool (name, args = {}, token, appUrl) {
 			const action = rawAction || 'whoami'
 			const handle = adminActions[action]
 			if (!handle) {
-				console.warn(`[mcp] admin action rejected: Unknown action "${action}"`)
 				throw httpError(400, `Unknown action: ${action}`)
 			}
-			const result = await handle(token, actionArgs, appUrl)
+			const result = await handle(auth, actionArgs, appUrl)
 			return { content: formatContent(result) }
 		}
 		const provider = parseProviderTool(name)
-		if (provider) {
-			assertKeys(args, ['url', 'method', 'body', 'headers', 'app'])
-			const result = await api.proxy.request({ ...args, provider }, token)
-			return { content: formatContent(result) }
+		if (!provider) {
+			throw httpError(400, `Unknown tool: ${name}`)
 		}
-		console.warn(`[mcp] tools/call rejected: Unknown tool "${name}"`)
-		return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] }
+		assertKeys(args, ['url', 'method', 'body', 'headers', 'app'])
+		const result = await api.proxy.request({ ...args, provider }, auth)
+		return { content: formatContent(result) }
 	} catch (err) {
-		return formatError(err, name)
+		return formatError(err, typeof name === 'string' && name ? name : 'tools/call')
 	}
 }
 
-function getAvailableTools (auth) {
-	const session = db.sessions.resolve(auth)
-	if (!session) return []
+function getAvailableTools (session) {
 	const links = db.links.listBySessionId(session.id)
 	const list = []
 	if (session.admin) {
@@ -299,48 +294,50 @@ function buildServerInstructions (session, base) {
 	const lines = [
 		`This server proxies upstream APIs using server-held credentials, enforced by the current session's linked apps and policies. Use <provider>_api tools for individual calls; if your environment can run code (and you have a bearer token), ${base}/api/<provider>/* also accepts direct HTTP requests ("Authorization: Bearer <token>", plus "X-Upstream-App: <id>" when multiple apps are linked) for complex workflows or large payloads.`
 	]
-	if (session?.admin) {
+	if (session.admin) {
 		lines.push('Use admin to manage sessions, apps, shares, and policies; prefer minting scoped (admin: false) tokens via create_session with minimal linkAppIds and policy rules, passing ttl for temporary scripts or subagents (so explicit revocation is not required) and omitting for persistent integrations.')
 	}
 	return lines.join(' ')
 }
 
-const rpcMethods = Object.assign(Object.create(null), {
-	initialize: (params, session, base) => {
-		const requested = params?.protocolVersion
-		const protocolVersion = typeof requested === 'string' && requested ? requested : '2024-11-05'
-		const client = params?.clientInfo ? `${params.clientInfo.name || 'unknown'}/${params.clientInfo.version || ''}` : 'unknown'
-		console.log(`[mcp] initialize (client: ${client}, protocol: ${protocolVersion})`)
-		return {
-			protocolVersion,
-			capabilities: { tools: { listChanged: false } },
-			serverInfo: { name: APP_NAME, version: APP_VERSION },
-			instructions: buildServerInstructions(session, base)
+function createRpcMethods (session, base) {
+	return Object.assign(Object.create(null), {
+		initialize: params => {
+			const requested = params?.protocolVersion
+			const protocolVersion = typeof requested === 'string' && requested ? requested : '2024-11-05'
+			const client = params?.clientInfo ? `${params.clientInfo.name || 'unknown'}/${params.clientInfo.version || ''}` : 'unknown'
+			console.log(`[mcp] initialize (client: ${client}, protocol: ${protocolVersion})`)
+			return {
+				protocolVersion,
+				capabilities: { tools: { listChanged: false } },
+				serverInfo: { name: APP_NAME, version: APP_VERSION },
+				instructions: buildServerInstructions(session, base)
+			}
+		},
+		'notifications/initialized': () => {
+			console.log('[mcp] notifications/initialized')
+			return {}
+		},
+		ping: () => {
+			console.log('[mcp] ping')
+			return {}
+		},
+		'tools/list': () => {
+			console.log('[mcp] tools/list')
+			return { tools: getAvailableTools(session) }
+		},
+		'tools/call': params => {
+			const name = params?.name
+			const args = params?.arguments
+			const preview = isPlainObject(args) ? args : {}
+			const detail = name === 'admin'
+				? ` action=${preview.action || 'whoami'}`
+				: preview.method ? ` method=${String(preview.method).toUpperCase()}` : ''
+			console.log(`[mcp] tools/call: name=${name || '(missing)'}${detail}`)
+			return executeTool(name, args, session, base)
 		}
-	},
-	'notifications/initialized': () => {
-		console.log('[mcp] notifications/initialized')
-		return {}
-	},
-	ping: () => {
-		console.log('[mcp] ping')
-		return {}
-	},
-	'tools/list': (params, token) => {
-		console.log('[mcp] tools/list')
-		return { tools: getAvailableTools(token) }
-	},
-	'tools/call': (params, token, appUrl) => {
-		const name = params?.name
-		const args = params?.arguments
-		const preview = isPlainObject(args) ? args : {}
-		const detail = name === 'admin'
-			? ` action=${preview.action || 'whoami'}`
-			: preview.method ? ` method=${String(preview.method).toUpperCase()}` : ''
-		console.log(`[mcp] tools/call: name=${name || '(missing)'}${detail}`)
-		return executeTool(name, args, token, appUrl)
-	}
-})
+	})
+}
 
 async function handleMcp (req, res, token, pathname = '/') {
 	const base = getBaseUrl(req)
@@ -407,11 +404,7 @@ async function handleMcp (req, res, token, pathname = '/') {
 				res.end(JSON.stringify({ status: 'accepted' }))
 			}
 		},
-		methods: Object.assign(Object.create(null), rpcMethods, {
-			initialize: params => rpcMethods.initialize(params, session, base),
-			'tools/list': params => rpcMethods['tools/list'](params, session),
-			'tools/call': params => rpcMethods['tools/call'](params, session, base)
-		})
+		methods: createRpcMethods(session, base)
 	})
 	rpc.addEventListener('error', evt => {
 		if (!res.writableEnded) {
