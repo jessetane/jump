@@ -640,7 +640,7 @@ function submitStaticConnect (body = {}) {
 	}
 }
 
-function getProviderConnectInit ({ providerName = 'google', query = {}, services = null, base }) {
+function getProviderConnectInit ({ providerName, query = {}, services = null, base }) {
 	const provider = getProvider(providerName)
 	if (!isOauthProviderAllowed(provider, 'app')) {
 		throw httpError(404, 'not found')
@@ -704,7 +704,7 @@ function getProviderConnectInit ({ providerName = 'google', query = {}, services
 	}
 }
 
-function submitProviderConsent ({ providerName = 'google', code = null, reauthAppId: submittedReauthAppId = null, name: rawName, services = [], link: rawLink, base, ip }) {
+function submitProviderConsent ({ providerName, code = null, reauthAppId: submittedReauthAppId = null, name: rawName, services = [], link: rawLink, base, ip }) {
 	const provider = getProvider(providerName)
 	if (!isOauthProviderAllowed(provider, 'app')) {
 		throw httpError(404, 'not found')

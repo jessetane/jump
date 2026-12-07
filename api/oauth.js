@@ -339,28 +339,14 @@ function requireAuthorizeProvider (name) {
 }
 
 function submitAuthorizeConsent (fields = {}, { base, ip, ua }) {
-	const query = Object.create(null)
-	let providerName = null
-	let localToken = null
-	let sessionName = null
-	let setupCode = null
-	let admin = 0
-	for (const [key, rawValue] of Object.entries(fields)) {
-		const value = rawValue === undefined || rawValue === null ? '' : String(rawValue)
-		if (key === 'provider') {
-			providerName = value.trim().toLowerCase() || null
-		} else if (key === 'token') {
-			localToken = value.trim() || null
-		} else if (key === 'session_name') {
-			sessionName = value.trim() || null
-		} else if (key === 'code') {
-			setupCode = value.trim() || null
-		} else if (key === 'admin') {
-			admin = value === 'true' || value === '1' || value === 'on' ? 1 : 0
-		} else {
-			query[key] = value
-		}
-	}
+	const { provider: rawProvider, token: rawToken, session_name: rawSessionName, code: rawCode, admin: rawAdmin, ...query } = fields
+	const str = v => v === undefined || v === null ? '' : String(v)
+	const providerName = str(rawProvider).trim().toLowerCase() || null
+	const localToken = str(rawToken).trim() || null
+	const sessionName = str(rawSessionName).trim() || null
+	const setupCode = str(rawCode).trim() || null
+	const adminVal = str(rawAdmin)
+	const admin = adminVal === 'true' || adminVal === '1' || adminVal === 'on' ? 1 : 0
 	const { codeChallenge, codeChallengeMethod } = validateAuthorizeParams(query)
 	const clientId = query.client_id || null
 	const clientRedirectUri = query.redirect_uri || null
@@ -530,10 +516,10 @@ async function exchangeUpstreamCallback ({ code, error, errorDescription, state:
 		throw httpError(400, `OAuth Error: ${errorName}`, { logDetail: `GET /oauth/callback failed: upstream error=${detail}` })
 	}
 	const oauthState = db.states.consumeState(rawState)
-	if (!oauthState || (oauthState.mode !== null && oauthState.mode !== 'connect' && oauthState.mode !== 'auth' && oauthState.mode !== 'login')) {
+	if (!oauthState || !oauthState.provider || (oauthState.mode !== null && oauthState.mode !== 'connect' && oauthState.mode !== 'auth' && oauthState.mode !== 'login')) {
 		throw httpError(403, 'Invalid or expired OAuth state (CSRF verification failed). Please try connecting again.', { logDetail: 'GET /oauth/callback rejected: invalid or expired OAuth state' })
 	}
-	const provider = getProvider(oauthState.provider || 'google')
+	const provider = getProvider(oauthState.provider)
 	const callbackRole = (oauthState.mode === 'login' || oauthState.mode === 'auth') ? 'auth' : 'app'
 	if (!isOauthProviderAllowed(provider, callbackRole)) {
 		throw httpError(403, `Access denied: OAuth provider "${provider.id}" is disabled for ${callbackRole}.`, { logDetail: `GET /oauth/callback rejected: provider=${provider.id} disabled for ${callbackRole}` })

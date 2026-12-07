@@ -147,7 +147,7 @@
 		<div class="view column" id="connect-view">
 			<h1>{{APP_NAME}}</h1>
 			<p class="subtitle" id="page-subtitle">Configure API services access</p>
-			<form id="connect-form" method="POST" action="/providers/google/consent" class="column">
+			<form id="connect-form" method="POST" class="column">
 				<div id="hidden-inputs"></div>
 				<div class="form-group" id="app-name-group">
 					<label for="app-name">App Name (optional)</label>
@@ -175,7 +175,7 @@
 						<span id="link-session-label">Link to current session</span>
 					</label>
 				</div>
-				<button type="submit" id="submit-btn">Authorize with Google</button>
+				<button type="submit" id="submit-btn">Authorize</button>
 			</form>
 		</div>
 		<script type="module">
@@ -259,7 +259,7 @@
 
 			function init () {
 				const params = initData.params || {}
-				const provider = initData.provider || { id: 'google', name: 'Google' }
+				const provider = initData.provider
 				const services = Array.isArray(initData.services) ? initData.services : []
 				const impliedScopes = initData.impliedScopes || null
 				const allModes = collectModes(services)

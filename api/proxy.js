@@ -595,7 +595,7 @@ async function resolveUpstreamCredentials (session, provider, targetLink, upstre
 	return resolvedCreds
 }
 
-async function runProxyCall ({ auth, providerName = 'google', url, method, app, headers, extraStrip = null }, fn) {
+async function runProxyCall ({ auth, providerName, url, method, app, headers, extraStrip = null }, fn) {
 	const session = db.sessions.resolve(auth)
 	if (!session) {
 		throw httpError(401, 'Authentication required')
