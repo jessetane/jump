@@ -1,6 +1,5 @@
 import { sqlite } from './index.js'
 import { userAccountSql } from './users.js'
-import { httpError, requireBoolean, optionalString } from '../util.js'
 import { randomUUID } from 'node:crypto'
 
 export {
@@ -13,18 +12,6 @@ export {
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_URL_LEN = 2048
 const MAX_ERROR_LEN = 2048
-
-function parseLimit (limit) {
-	if (limit === undefined) return 100
-	if (typeof limit === 'string' && !limit.trim()) {
-		throw httpError(400, 'limit must be an integer between 1 and 1000')
-	}
-	const n = typeof limit === 'number' || typeof limit === 'string' ? Number(limit) : NaN
-	if (!Number.isInteger(n) || n < 1 || n > 1000) {
-		throw httpError(400, 'limit must be an integer between 1 and 1000')
-	}
-	return n
-}
 
 function truncate (str, maxLen) {
 	if (typeof str !== 'string') return null
@@ -118,7 +105,7 @@ function create (opts = {}) {
 
 function listByUserId (userId, opts = {}) {
 	if (!userId) return []
-	const { sessionId, appId, provider, allowed, limit = 100 } = opts
+	const { sessionId = null, appId = null, provider = null, allowed, limit = 100 } = opts
 	const minDate = new Date(Date.now() - RETENTION_MS).toISOString()
 	let query = `
 		SELECT logs.*,
@@ -141,29 +128,24 @@ function listByUserId (userId, opts = {}) {
 			AND logs.created >= ?
 	`
 	const params = [userId, userId, userId, userId, minDate]
-	const cleanSessionId = optionalString(sessionId, 'sessionId')
-	if (cleanSessionId) {
+	if (sessionId) {
 		query += ' AND logs.session_id = ?'
-		params.push(cleanSessionId)
+		params.push(sessionId)
 	}
-	const cleanAppId = optionalString(appId, 'appId')
-	if (cleanAppId) {
+	if (appId) {
 		query += ' AND COALESCE(owned.id, share.id) = ?'
-		params.push(cleanAppId)
+		params.push(appId)
 	}
-	const cleanProvider = optionalString(provider, 'provider')
-	if (cleanProvider) {
+	if (provider) {
 		query += ' AND logs.provider = ?'
-		params.push(cleanProvider)
+		params.push(provider)
 	}
-	const parsedAllowed = requireBoolean(allowed, 'allowed')
-	if (parsedAllowed !== undefined) {
+	if (allowed !== undefined) {
 		query += ' AND logs.allowed = ?'
-		params.push(parsedAllowed ? 1 : 0)
+		params.push(allowed ? 1 : 0)
 	}
-	const parsedLimit = parseLimit(limit)
 	query += ' ORDER BY logs.created DESC, logs.rowid DESC LIMIT ?'
-	params.push(parsedLimit)
+	params.push(limit)
 	const rows = sqlite.prepare(query).all(...params)
 	return rows.map(format)
 }

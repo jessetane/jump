@@ -9,7 +9,7 @@ import * as common from './common.js'
 import * as db from '../db/index.js'
 import { getProvider } from '../providers/index.js'
 import { evaluateRules, validatePolicy } from '../policy.js'
-import { HOP_BY_HOP_HEADERS, assertKeys, blockedHostError, getRawBody, getUserAgent, httpError, isAllowedUpstreamHost, isAllowedUpstreamProtocol, isJsonMime, lookupUpstreamHost, optionalString, parseMimeType, positiveNumberEnv, serializeFormBody, streamAbortError, stripTrailingDot, validateBaseUrl } from '../util.js'
+import { HOP_BY_HOP_HEADERS, assertKeys, blockedHostError, getRawBody, getUserAgent, httpError, isAllowedUpstreamHost, isAllowedUpstreamProtocol, isJsonMime, lookupUpstreamHost, optionalString, parseMimeType, positiveNumberEnv, requireBoolean, serializeFormBody, streamAbortError, stripTrailingDot, validateBaseUrl } from '../util.js'
 
 export {
 	drainSilently,
@@ -805,6 +805,18 @@ async function stream (opts = {}, auth, req, res) {
 	})
 }
 
+function parseLogLimit (limit) {
+	if (limit === undefined) return 100
+	if (typeof limit === 'string' && !limit.trim()) {
+		throw httpError(400, 'limit must be an integer between 1 and 1000')
+	}
+	const n = typeof limit === 'number' || typeof limit === 'string' ? Number(limit) : NaN
+	if (!Number.isInteger(n) || n < 1 || n > 1000) {
+		throw httpError(400, 'limit must be an integer between 1 and 1000')
+	}
+	return n
+}
+
 async function listLogs (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId', 'appId', 'provider', 'allowed', 'limit'])
@@ -813,13 +825,12 @@ async function listLogs (token, opts = {}) {
 	if (!session.admin && cleanSessionId && cleanSessionId !== session.id) {
 		throw httpError(403, 'Access denied: log administration requires admin privileges')
 	}
-	const effectiveSessionId = session.admin ? cleanSessionId : session.id
 	const logs = db.logs.listByUserId(session.userId, {
-		sessionId: effectiveSessionId,
-		appId,
-		provider,
-		allowed,
-		limit
+		sessionId: session.admin ? cleanSessionId : session.id,
+		appId: optionalString(appId, 'appId'),
+		provider: optionalString(provider, 'provider'),
+		allowed: requireBoolean(allowed, 'allowed'),
+		limit: parseLogLimit(limit)
 	})
 	return { logs }
 }
