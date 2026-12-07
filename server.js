@@ -1,8 +1,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
-import { handleOauth } from './oauth.js'
+import { handleHttp } from './http.js'
 import { handleMcp } from './mcp.js'
-import { handleRest } from './rest.js'
 import { listOauthProviders, parseOauthProviders } from './providers/index.js'
 import * as db from './db/index.js'
 import { parseSsoDomains } from './sso.js'
@@ -120,8 +119,8 @@ const server = http.createServer(async (req, res) => {
 			res.end(req.method === 'HEAD' ? undefined : staticAsset.body)
 			return
 		}
-		if (pathname.startsWith('/api/')) {
-			await handleRest(req, res, { pathname: rawPathname, url, query, token })
+		if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/')) {
+			await handleHttp(req, res, { pathname, rawPathname, url, query, token })
 			return
 		}
 		if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
@@ -130,11 +129,7 @@ const server = http.createServer(async (req, res) => {
 		}
 		if (pathname.startsWith('/oauth/') || pathname.startsWith('/providers/') || pathname === '/apps/connect') {
 			if (!checkOauthRateLimit(req, res)) return
-			await handleOauth(req, res, { pathname, url, query })
-			return
-		}
-		if (pathname.startsWith('/.well-known/')) {
-			await handleOauth(req, res, { pathname, url, query })
+			await handleHttp(req, res, { pathname, rawPathname, url, query, token })
 			return
 		}
 		throw httpError(404, 'not found')

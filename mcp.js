@@ -1,5 +1,6 @@
 import RpcEngine from 'rpc-engine'
 import * as api from './api/index.js'
+import { formatLinkedApps } from './api/common.js'
 import * as db from './db/index.js'
 import { getProvider, listOauthProviders, parseProviderTool } from './providers/index.js'
 import { APP_NAME, APP_VERSION, assertKeys, getBody, getBaseUrl, httpError, isPlainObject, sendJson } from './util.js'
@@ -147,7 +148,7 @@ function buildAdminTool () {
 function buildProviderTool (providerName, providerLinks = []) {
 	const provider = getProvider(providerName)
 	const id = provider.id
-	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true })
+	const linkedApps = formatLinkedApps(providerLinks, provider, { includeBaseUrl: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
 	const multi = providerLinks.length > 1
 	return {
@@ -189,17 +190,17 @@ const adminActions = Object.assign(Object.create(null), {
 	create_session: api.auth.createSession,
 	update_session: api.auth.updateSession,
 	revoke_session: api.auth.revokeSession,
-	list_apps: api.auth.listApps,
-	connect_app: api.auth.connectApp,
-	disconnect_app: api.auth.disconnectApp,
-	update_app: api.auth.updateApp,
-	share_app: api.auth.shareApp,
-	unshare_app: api.auth.unshareApp,
-	link_app: api.auth.linkApp,
-	unlink_app: api.auth.unlinkApp,
+	list_apps: api.apps.list,
+	connect_app: api.apps.connect,
+	disconnect_app: api.apps.disconnect,
+	update_app: api.apps.update,
+	share_app: api.apps.share,
+	unshare_app: api.apps.unshare,
+	link_app: api.apps.link,
+	unlink_app: api.apps.unlink,
 	link_login: api.auth.linkLogin,
 	unlink_login: api.auth.unlinkLogin,
-	list_logs: api.auth.listLogs
+	list_logs: api.proxy.listLogs
 })
 
 function formatContent (result) {
