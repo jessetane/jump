@@ -42,7 +42,15 @@ const CREATE_SESSIONS_SQL = `
 const DORMANT_MS = 30 * 24 * 60 * 60 * 1000
 const REFRESH_DEDUP_MS = 60 * 1000
 const recentRefreshes = new Map()
-const SESSION_ACCOUNT_SQL = userAccountSql('sessions.user_id')
+const SESSION_SELECT = `
+	SELECT sessions.*, ${userAccountSql('sessions.user_id')} AS account
+	FROM sessions
+`
+const LIVE_SESSION_SQL = '(sessions.expires_at IS NULL OR (sessions.expires_at > ? AND sessions.updated >= ?))'
+
+function dormantCutoff (now = Date.now(), maxAgeMs = DORMANT_MS) {
+	return new Date(now - maxAgeMs).toISOString()
+}
 
 function staleSessionSql (prefix = '') {
 	return `(${prefix}expires_at IS NOT NULL AND (${prefix}updated < ? OR (${prefix}expires_at <= ? AND ${prefix}refresh_hash IS NULL)))`
@@ -107,8 +115,7 @@ function create (opts = {}) {
 function get (id) {
 	if (!id) return null
 	const row = sqlite.prepare(`
-		SELECT sessions.*, ${SESSION_ACCOUNT_SQL} AS account
-		FROM sessions
+		${SESSION_SELECT}
 		WHERE sessions.id = ?
 	`).get(id)
 	return format(row)
@@ -116,33 +123,31 @@ function get (id) {
 
 function getActive (id) {
 	if (!id) return null
-	const session = get(id)
-	if (!session) return null
 	const now = Date.now()
-	if (session.expiresAt) {
-		if (session.updated < new Date(now - DORMANT_MS).toISOString()) return null
-		if (session.expiresAt <= now && !session.hasRefresh) return null
-	}
-	return session
+	const row = sqlite.prepare(`
+		${SESSION_SELECT}
+		WHERE sessions.id = ?
+			AND NOT ${staleSessionSql('sessions.')}
+	`).get(id, dormantCutoff(now), now)
+	return format(row)
 }
 
 function hasActiveAdmin () {
 	const now = Date.now()
-	const minUpdated = new Date(now - DORMANT_MS).toISOString()
 	const row = sqlite.prepare(`
 		SELECT 1
 		FROM sessions
-		WHERE admin = 1
-			AND (expires_at IS NULL OR (expires_at > ? AND updated >= ?))
+		WHERE sessions.admin = 1
+			AND ${LIVE_SESSION_SQL}
 		LIMIT 1
-	`).get(now, minUpdated)
+	`).get(now, dormantCutoff(now))
 	return Boolean(row)
 }
 
 function touch (id) {
 	if (!id) return false
 	const now = new Date().toISOString()
-	const cutoff = new Date(Date.now() - 60000).toISOString()
+	const cutoff = dormantCutoff(Date.now(), 60000)
 	const res = sqlite.prepare('UPDATE sessions SET updated = ? WHERE id = ? AND updated < ?').run(now, id, cutoff)
 	return res.changes > 0
 }
@@ -151,13 +156,11 @@ function getByToken (token) {
 	const tokenHash = hashSecret(token)
 	if (!tokenHash) return null
 	const now = Date.now()
-	const minUpdated = new Date(now - DORMANT_MS).toISOString()
 	const row = sqlite.prepare(`
-		SELECT sessions.*, ${SESSION_ACCOUNT_SQL} AS account
-		FROM sessions
+		${SESSION_SELECT}
 		WHERE sessions.token_hash = ?
-			AND (sessions.expires_at IS NULL OR (sessions.expires_at > ? AND sessions.updated >= ?))
-	`).get(tokenHash, now, minUpdated)
+			AND ${LIVE_SESSION_SQL}
+	`).get(tokenHash, now, dormantCutoff(now))
 	if (!row) return null
 	if (touch(row.id)) {
 		row.updated = new Date().toISOString()
@@ -174,8 +177,7 @@ function findRevocable (token) {
 	const tokenHash = hashSecret(token)
 	if (!tokenHash) return null
 	const row = sqlite.prepare(`
-		SELECT sessions.*, ${SESSION_ACCOUNT_SQL} AS account
-		FROM sessions
+		${SESSION_SELECT}
 		WHERE token_hash = ? OR refresh_hash = ?
 	`).get(tokenHash, tokenHash)
 	return format(row)
@@ -186,13 +188,11 @@ function refresh (refreshToken) {
 	if (!refreshHash) return null
 	const now = Date.now()
 	pruneRecentRefreshes(now)
-	const minUpdated = new Date(now - DORMANT_MS).toISOString()
 	const row = sqlite.prepare(`
-		SELECT sessions.*, ${SESSION_ACCOUNT_SQL} AS account
-		FROM sessions
+		${SESSION_SELECT}
 		WHERE sessions.refresh_hash = ?
 			AND (sessions.expires_at IS NULL OR sessions.updated >= ?)
-	`).get(refreshHash, minUpdated)
+	`).get(refreshHash, dormantCutoff(now))
 	const session = format(row)
 	if (!session) return null
 	const cached = recentRefreshes.get(session.id)
@@ -230,14 +230,12 @@ function refresh (refreshToken) {
 function listByUserId (userId) {
 	if (!userId) return []
 	const now = Date.now()
-	const minUpdated = new Date(now - DORMANT_MS).toISOString()
 	const rows = sqlite.prepare(`
-		SELECT sessions.*, ${SESSION_ACCOUNT_SQL} AS account
-		FROM sessions
+		${SESSION_SELECT}
 		WHERE sessions.user_id = ?
 			AND NOT ${staleSessionSql('sessions.')}
 		ORDER BY sessions.created DESC, sessions.rowid DESC
-	`).all(userId, minUpdated, now)
+	`).all(userId, dormantCutoff(now), now)
 	return rows.map(format)
 }
 
@@ -284,6 +282,5 @@ function remove (id) {
 function prune (maxAgeMs = DORMANT_MS) {
 	const now = Date.now()
 	pruneRecentRefreshes(now)
-	const minDate = new Date(now - maxAgeMs).toISOString()
-	sqlite.prepare(`DELETE FROM sessions WHERE ${staleSessionSql()}`).run(minDate, now)
+	sqlite.prepare(`DELETE FROM sessions WHERE ${staleSessionSql()}`).run(dormantCutoff(now, maxAgeMs), now)
 }
