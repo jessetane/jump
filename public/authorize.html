@@ -67,23 +67,19 @@
 				const localAuth = Boolean(initData.localAuth)
 				const linkMode = Boolean(initData.linkMode)
 				const nameEl = document.getElementById('session_name')
-				if (params.session_name && nameEl) {
+				if (params.session_name) {
 					nameEl.value = params.session_name
-				} else if (clientName && nameEl) {
+				} else if (clientName) {
 					nameEl.value = clientName
 				}
 				const subEl = document.getElementById('page-subtitle')
 				if (linkMode) {
-					const nameGroup = document.getElementById('session-name-group')
-					const adminGroup = document.getElementById('admin-group')
-					if (nameGroup) nameGroup.style.display = 'none'
-					if (adminGroup) adminGroup.style.display = 'none'
-					if (subEl) {
-						const prefix = initData.mergeMode ? 'Merge sign-in with ' : 'Link sign-in to '
-						subEl.textContent = initData.linkAccount ? (prefix + initData.linkAccount) : 'Link sign-in provider'
-					}
-				} else if (clientName && subEl) {
-					subEl.textContent = 'Authorize ' + clientName
+					document.getElementById('session-name-group').style.display = 'none'
+					document.getElementById('admin-group').style.display = 'none'
+					const prefix = initData.mergeMode ? 'Merge sign-in with ' : 'Link sign-in to '
+					subEl.textContent = initData.linkAccount ? `${prefix}${initData.linkAccount}` : 'Link sign-in provider'
+				} else if (clientName) {
+					subEl.textContent = `Authorize ${clientName}`
 				}
 				const btnContainer = document.getElementById('provider-buttons')
 				const filteredProviders = params.provider
@@ -95,17 +91,14 @@
 					btn.type = 'submit'
 					btn.name = 'provider'
 					btn.value = p.id
-					btn.textContent = 'Sign in with ' + p.name
+					btn.textContent = `Sign in with ${p.name}`
 					btnContainer.appendChild(btn)
 				}
 				if (localAuth) {
-					const tokenGroup = document.getElementById('token-group')
+					document.getElementById('token-group').style.display = 'block'
 					const tokenInput = document.getElementById('token')
-					if (tokenGroup) tokenGroup.style.display = 'block'
-					if (tokenInput) {
-						tokenInput.disabled = false
-						if (listToRender.length === 0) tokenInput.required = true
-					}
+					tokenInput.disabled = false
+					if (listToRender.length === 0) tokenInput.required = true
 					const btn = document.createElement('button')
 					btn.type = 'submit'
 					btn.id = 'submit-btn'

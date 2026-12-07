@@ -56,22 +56,19 @@
 			</div>
 		</div>
 		<script>
-			const codeEl = document.querySelector('code')
-			if (codeEl) {
-				codeEl.addEventListener('click', async function (evt) {
-					const target = evt.currentTarget
-					const value = target.getAttribute('data-value') || target.textContent
-					try {
-						await navigator.clipboard.writeText(value)
-						target.textContent = 'Copied!'
-						setTimeout(function () {
-							target.textContent = value
-						}, 600)
-					} catch (err) {
-						console.error(err)
-					}
-				})
-			}
+			document.querySelector('code').addEventListener('click', async evt => {
+				const target = evt.currentTarget
+				const value = target.dataset.value || target.textContent
+				try {
+					await navigator.clipboard.writeText(value)
+					target.textContent = 'Copied!'
+					setTimeout(() => {
+						target.textContent = value
+					}, 600)
+				} catch (err) {
+					console.error(err)
+				}
+			})
 		</script>
 	</body>
 </html>

@@ -147,12 +147,9 @@
 			const initData = {{INIT_DATA}}
 
 			function updateProviderHint () {
-				const input = document.getElementById('provider')
-				const hint = document.getElementById('provider-hint')
-				if (!input || !hint) return
-				const slug = input.value.trim().toLowerCase()
-				hint.textContent = slug
-					? 'Exposes tool "' + slug + '_api" and route "/api/' + slug + '/*"'
+				const slug = document.getElementById('provider').value.trim().toLowerCase()
+				document.getElementById('provider-hint').textContent = slug
+					? `Exposes tool "${slug}_api" and route "/api/${slug}/*"`
 					: 'Sets the MCP tool name (<provider>_api)'
 			}
 
@@ -170,7 +167,6 @@
 
 			function showError (msg) {
 				const errEl = document.getElementById('error-msg')
-				if (!errEl) return
 				errEl.textContent = msg || ''
 				errEl.classList.toggle('visible', Boolean(msg))
 			}
@@ -182,7 +178,7 @@
 				if (mode === 'basic') {
 					const user = document.getElementById('basic-user').value
 					const pass = document.getElementById('basic-pass').value
-					return { basic: user + ':' + pass }
+					return { basic: `${user}:${pass}` }
 				}
 				if (mode === 'headers') {
 					const name = document.getElementById('header-name').value
@@ -240,7 +236,7 @@
 						credentials
 					}
 					if (!initData.updateMode) {
-						payload.link = Boolean(document.getElementById('link-session')?.checked)
+						payload.link = document.getElementById('link-session').checked
 					}
 					const res = await fetch('/apps/connect', {
 						method: 'POST',
@@ -252,7 +248,7 @@
 					})
 					const data = await res.json().catch(() => ({}))
 					if (!res.ok) {
-						showError(data.error || ('Request failed (' + res.status + ')'))
+						showError(data.error || `Request failed (${res.status})`)
 						return
 					}
 					showSuccess(data.title, data.subtitle, data.detail)
@@ -267,37 +263,33 @@
 			}
 
 			function init () {
-				const codeEl = document.getElementById('code')
 				const providerEl = document.getElementById('provider')
-				const nameEl = document.getElementById('app-name')
-				const baseUrlEl = document.getElementById('base-url')
 				const subtitleEl = document.getElementById('page-subtitle')
 				const submitEl = document.getElementById('submit-btn')
 				const authTypeEl = document.getElementById('auth-type')
 				const formEl = document.getElementById('static-form')
-				if (codeEl) codeEl.value = initData.code || ''
-				if (providerEl && initData.provider) providerEl.value = initData.provider
-				if (nameEl && initData.name) nameEl.value = initData.name
-				if (baseUrlEl && initData.baseUrl) baseUrlEl.value = initData.baseUrl
-				const linkGroupEl = document.getElementById('link-session-group')
-				const linkCheckboxEl = document.getElementById('link-session')
-				const linkLabelEl = document.getElementById('link-session-label')
+				document.getElementById('code').value = initData.code || ''
+				if (initData.provider) providerEl.value = initData.provider
+				if (initData.name) document.getElementById('app-name').value = initData.name
+				if (initData.baseUrl) document.getElementById('base-url').value = initData.baseUrl
 				if (initData.updateMode) {
-					if (providerEl) providerEl.readOnly = true
-					if (subtitleEl) subtitleEl.textContent = 'Update ' + (initData.name || initData.provider || 'app') + ' credentials'
-					if (submitEl) submitEl.textContent = 'Update Credentials'
-					if (linkGroupEl) linkGroupEl.style.display = 'none'
+					providerEl.readOnly = true
+					subtitleEl.textContent = `Update ${initData.name || initData.provider || 'app'} credentials`
+					submitEl.textContent = 'Update Credentials'
+					document.getElementById('link-session-group').style.display = 'none'
 				} else {
-					if (initData.provider && subtitleEl) {
-						subtitleEl.textContent = 'Connect ' + (initData.name || initData.provider) + ' credentials'
+					if (initData.provider) {
+						subtitleEl.textContent = `Connect ${initData.name || initData.provider} credentials`
 					}
-					if (linkLabelEl && initData.sessionName) linkLabelEl.textContent = 'Link to current session (' + initData.sessionName + ')'
-					if (linkCheckboxEl) linkCheckboxEl.checked = initData.link !== false
+					if (initData.sessionName) {
+						document.getElementById('link-session-label').textContent = `Link to current session (${initData.sessionName})`
+					}
+					document.getElementById('link-session').checked = initData.link !== false
 				}
 				updateProviderHint()
 				setAuthMode(authTypeEl.value)
 				providerEl.addEventListener('input', updateProviderHint)
-				authTypeEl.addEventListener('change', function () {
+				authTypeEl.addEventListener('change', () => {
 					showError('')
 					setAuthMode(authTypeEl.value)
 				})
