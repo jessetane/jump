@@ -187,17 +187,10 @@ For `ALL /api/:provider/*`, authenticate with your session `Authorization: Beare
 
 ## Security
 
-### Storage at rest
-Jump-issued tokens and codes are stored as `SHA-256` digests, and upstream credentials are encrypted with `AES-256-GCM` + per-write `HKDF-SHA256` ([`crypto.js`](crypto.js), [`db/apps.js`](db/apps.js), [`db/sessions.js`](db/sessions.js), [`db/states.js`](db/states.js)). Keys load from systemd `$CREDENTIALS_DIRECTORY/jump.key`, `ENCRYPTION_KEY`, or `<DB_PATH>.key` (`0600`), with rotation via `.old` or `<new>,<old>`.
-
-### Authentication & sessions
-Client sign-in uses OAuth 2.1 with `S256` PKCE, `ALLOWED_REDIRECT_DOMAINS`, optional `OAUTH_PROVIDERS` role filtering (`auth` / `app`), and optional `SSO_DOMAINS` IdP pinning ([`api/oauth.js`](api/oauth.js), [`sso.js`](sso.js)). Non-admin sessions only see their linked `<provider>_api` tools in MCP and cannot inspect other sessions or unlinked apps, or manage apps and policies ([`api/auth.js`](api/auth.js), [`api/apps.js`](api/apps.js)).
-
-### Upstream isolation & policies
-Secrets never appear in tool schemas, API responses, or logs, and are stripped across cross-origin redirects ([`upstream.js`](upstream.js), [`api/proxy.js`](api/proxy.js), [`mcp.js`](mcp.js)). Every hop resolves DNS against a private/metadata IP blocklist ([`net.js`](net.js)) and evaluates ordered `allow`/`deny` rules independently across the app policy, owner share ceiling, and session link policy ([`policy.js`](policy.js)).
-
-### Network & reverse proxy
-`jump` binds to `127.0.0.1` by default and resolves public URLs from `APP_URL` if set, or from `Host` (plus `X-Forwarded-*` on loopback connections). In production, set `APP_URL` or run behind a local reverse proxy that overwrites `Host` and `X-Forwarded-*`.
+* **Storage** - Session tokens and auth codes are stored as SHA-256 digests; upstream credentials are encrypted at rest with AES-256-GCM (per-write HKDF-SHA256). Keys load from `$CREDENTIALS_DIRECTORY/jump.key`, `ENCRYPTION_KEY`, or `<DB_PATH>.key` (`0600`), with rotation via `.old` or `<new>,<old>`.
+* **Auth & isolation** - Client sign-in uses OAuth 2.1 with S256 PKCE, `ALLOWED_REDIRECT_DOMAINS`, optional `OAUTH_PROVIDERS` role filtering (`auth` / `app`), and `SSO_DOMAINS` IdP pinning. Non-admin sessions are restricted to their linked tools and cannot inspect or manage other sessions, apps, or policies.
+* **Upstream proxy** - Credentials are redacted from responses and logs and stripped across cross-origin redirects. Every hop blocks private/metadata IPs at DNS resolution, and app, share, and session policies are each enforced independently.
+* **Deployment** - Binds to `127.0.0.1` by default and derives public URLs from `APP_URL` (or `Host` / loopback `X-Forwarded-*`). In production, set `APP_URL` or run behind a local reverse proxy that overwrites those headers, and supply the encryption key via systemd credentials or `ENCRYPTION_KEY`.
 
 ## Test
 ```sh
