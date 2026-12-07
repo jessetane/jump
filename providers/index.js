@@ -52,12 +52,16 @@ function oauthTimeout () {
 	return AbortSignal.timeout(positiveNumberEnv('OAUTH_TIMEOUT_MS', DEFAULT_OAUTH_TIMEOUT_MS))
 }
 
+function getServiceScopeEntries (svc) {
+	return Object.entries(svc?.scopes || {}).filter(([, list]) => Array.isArray(list) && list.length > 0)
+}
+
 function parseGrantedServices (scopesStr, services) {
 	if (!scopesStr || typeof scopesStr !== 'string' || !services) return []
 	const granted = new Set(scopesStr.split(/[\s,]+/).filter(Boolean))
 	const matched = []
 	for (const svc of Object.values(services)) {
-		const modeEntries = Object.entries(svc.scopes || {}).filter(([, list]) => Array.isArray(list) && list.length > 0)
+		const modeEntries = getServiceScopeEntries(svc)
 		const matchedModes = []
 		for (let i = 0; i < modeEntries.length; i++) {
 			const [mode, list] = modeEntries[i]
@@ -156,9 +160,7 @@ function normalizeServiceSelections (services, entries = [], { strict = false, p
 			if (strict) throw httpError(400, `Unknown service "${svcId}"${targetLabel}`)
 			continue
 		}
-		const availableModes = Object.entries(svc.scopes || {})
-			.filter(([, list]) => Array.isArray(list) && list.length > 0)
-			.map(([mode]) => mode)
+		const availableModes = getServiceScopeEntries(svc).map(([mode]) => mode)
 		let mode = explicitMode
 		if (mode) {
 			if (!availableModes.includes(mode)) {
@@ -284,10 +286,8 @@ function createProvider (config) {
 		services = Object.create(null)
 		for (const [key, svc] of Object.entries(oauth.services)) {
 			const scopes = Object.create(null)
-			for (const [mode, list] of Object.entries(svc.scopes || {})) {
-				if (Array.isArray(list) && list.length > 0) {
-					scopes[mode] = [...list]
-				}
+			for (const [mode, list] of getServiceScopeEntries(svc)) {
+				scopes[mode] = [...list]
 			}
 			if (Object.keys(scopes).length === 0) {
 				throw new Error(`Provider "${id}" service "${key}" must define at least one non-empty mode`)
@@ -325,14 +325,10 @@ function createProvider (config) {
 		...(baseScopes.length > 0 && { baseScopes }),
 		...(warnAuthUrlLength !== null && { warnAuthUrlLength }),
 		toolDescription () {
-			if (typeof rawConfig.toolDescription === 'string') return rawConfig.toolDescription
-			if (typeof rawConfig.toolDescription === 'function') return rawConfig.toolDescription()
-			return `Make HTTP requests to ${label} APIs. Automatically attaches the configured ${label} credentials.`
+			return rawConfig.toolDescription || `Make HTTP requests to ${label} APIs. Automatically attaches the configured ${label} credentials.`
 		},
 		urlParamDescription () {
-			if (typeof rawConfig.urlParamDescription === 'string') return rawConfig.urlParamDescription
-			if (typeof rawConfig.urlParamDescription === 'function') return rawConfig.urlParamDescription()
-			return "Target HTTPS URL or relative path against the linked app's base URL."
+			return rawConfig.urlParamDescription || "Target HTTPS URL or relative path against the linked app's base URL."
 		},
 		...(oauth && {
 			requireEnv () {
@@ -574,6 +570,17 @@ function parseOauthProviders (raw = process.env.OAUTH_PROVIDERS, registry = prov
 	return configured
 }
 
+function requireOauthRole (role) {
+	if (role !== 'auth' && role !== 'app') {
+		throw httpError(500, `Invalid OAuth role "${role}"`)
+	}
+}
+
+function hasOauthEnv (provider) {
+	const prefix = provider.id.toUpperCase()
+	return Boolean(process.env[`${prefix}_CLIENT_ID`] && process.env[`${prefix}_CLIENT_SECRET`])
+}
+
 function hasOauthRole (provider, role, configured) {
 	if (!provider || provider.type !== 'oauth') return false
 	if (role === 'auth' ? !provider.supportsAuth : !provider.supportsApp) return false
@@ -581,28 +588,20 @@ function hasOauthRole (provider, role, configured) {
 }
 
 function isOauthProviderAllowed (provider, role) {
-	if (role !== 'auth' && role !== 'app') {
-		throw httpError(500, `Invalid OAuth role "${role}"`)
-	}
+	requireOauthRole(role)
 	return hasOauthRole(provider, role, parseOauthProviders())
 }
 
 function listOauthProviders (role = 'auth') {
-	if (role !== 'auth' && role !== 'app') {
-		throw httpError(500, `Invalid OAuth role "${role}"`)
-	}
+	requireOauthRole(role)
 	const configured = parseOauthProviders()
-	return Object.values(providers).filter(p => {
-		if (!hasOauthRole(p, role, configured)) return false
-		const prefix = p.id.toUpperCase()
-		return Boolean(process.env[`${prefix}_CLIENT_ID`] && process.env[`${prefix}_CLIENT_SECRET`])
-	})
+	return Object.values(providers).filter(p => hasOauthRole(p, role, configured) && hasOauthEnv(p))
 }
 
 function requireOauthProvider (rawName, role = 'auth') {
 	const name = typeof rawName === 'string' ? rawName.trim().toLowerCase() : ''
 	const provider = name ? providers[name] : null
-	if (!provider || !listOauthProviders(role).some(p => p.id === provider.id)) {
+	if (!isOauthProviderAllowed(provider, role) || !hasOauthEnv(provider)) {
 		throw httpError(400, `Invalid or unsupported OAuth provider: ${rawName}`)
 	}
 	return provider
