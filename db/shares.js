@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sqlite } from './index.js'
 import { userAccountSql } from './users.js'
 import { serializePolicy } from '../policy.js'
-import { parseAccountSpec, httpError } from '../util.js'
+import { httpError } from '../util.js'
 
 export {
 	init,
@@ -225,7 +225,8 @@ function remove (id) {
 
 function removeByTarget ({ account = null, provider = null, appId }) {
 	if (!appId) return false
-	const { account: cleanAccount, provider: cleanProvider } = parseAccountSpec(account, provider)
+	const cleanAccount = account ? String(account).trim().toLowerCase() : null
+	const cleanProvider = provider ? String(provider).trim().toLowerCase() : null
 	if (!cleanAccount) return false
 	if (cleanProvider) {
 		let matches = sqlite.prepare(`

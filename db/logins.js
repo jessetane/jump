@@ -1,7 +1,7 @@
 import { sqlite, transaction } from './index.js'
 import * as users from './users.js'
 import * as shares from './shares.js'
-import { parseAccountSpec, httpError } from '../util.js'
+import { httpError } from '../util.js'
 import { randomUUID } from 'node:crypto'
 
 export {
@@ -70,7 +70,8 @@ function getAccountByUserId (userId) {
 }
 
 function findUserByAccount (account, provider = null) {
-	const { account: cleanAccount, provider: cleanProvider } = parseAccountSpec(account, provider)
+	const cleanAccount = account ? String(account).trim().toLowerCase() : null
+	const cleanProvider = provider ? String(provider).trim().toLowerCase() : null
 	if (!cleanAccount) return null
 	if (cleanProvider) {
 		const row = sqlite.prepare('SELECT user_id FROM logins WHERE provider = ? AND account = ?').get(cleanProvider, cleanAccount)
@@ -149,34 +150,10 @@ function upsert ({ id = randomUUID(), userId, provider, account, allowUnscoped =
 	})
 }
 
-function remove (userId, { loginId = null, provider = null, account = null } = {}) {
-	if (!userId) return null
-	const { account: cleanAccount, provider: cleanProvider } = parseAccountSpec(account, provider)
-	return transaction(() => {
-		const allLogins = listByUserId(userId)
-		let matches = allLogins
-		if (loginId) {
-			matches = matches.filter(l => l.id === loginId)
-		}
-		if (cleanProvider) {
-			matches = matches.filter(l => l.provider === cleanProvider)
-		}
-		if (cleanAccount) {
-			matches = matches.filter(l => l.account === cleanAccount)
-		}
-		if (matches.length === 0) {
-			throw httpError(404, 'Login key not found')
-		}
-		if (matches.length > 1) {
-			throw httpError(400, 'Multiple login keys match; specify account')
-		}
-		if (allLogins.length <= 1) {
-			throw httpError(400, 'Cannot unlink your only login key')
-		}
-		const target = matches[0]
-		sqlite.prepare('DELETE FROM logins WHERE id = ? AND user_id = ?').run(target.id, userId)
-		return target
-	})
+function remove (id, userId) {
+	if (!id || !userId) return false
+	const res = sqlite.prepare('DELETE FROM logins WHERE id = ? AND user_id = ?').run(id, userId)
+	return res.changes > 0
 }
 
 function resolveUser (provider, account, { createIfMissing = true, allowUnscoped = false } = {}) {

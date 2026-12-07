@@ -250,12 +250,29 @@ async function unlinkLogin (token, opts = {}) {
 	if (!loginId && !cleanProvider && !cleanAccount) {
 		throw httpError(400, 'loginId, provider, or account is required to unlink a login key')
 	}
-	const removed = db.logins.remove(session.userId, {
-		loginId,
-		provider: cleanProvider,
-		account: cleanAccount
+	const { removed, remaining } = db.transaction(() => {
+		const allLogins = db.logins.listByUserId(session.userId)
+		const matches = allLogins.filter(l =>
+			(!loginId || l.id === loginId) &&
+			(!cleanProvider || l.provider === cleanProvider) &&
+			(!cleanAccount || l.account === cleanAccount)
+		)
+		if (matches.length === 0) {
+			throw httpError(404, 'Login key not found')
+		}
+		if (matches.length > 1) {
+			throw httpError(400, 'Multiple login keys match; specify account')
+		}
+		if (allLogins.length <= 1) {
+			throw httpError(400, 'Cannot unlink your only login key')
+		}
+		const target = matches[0]
+		db.logins.remove(target.id, session.userId)
+		return {
+			removed: target,
+			remaining: allLogins.filter(l => l.id !== target.id)
+		}
 	})
-	const remaining = db.logins.listByUserId(session.userId)
 	return {
 		unlinked: true,
 		login: formatLogin(removed),

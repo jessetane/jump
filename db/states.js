@@ -140,7 +140,7 @@ function createState (opts = {}) {
 			...(policy !== null && { policy }),
 			...(typeof link === 'boolean' && { link }),
 			sessionId,
-			provider: provider && provider !== 'self' ? provider : null,
+			provider: provider || null,
 			ip
 		}
 	})
