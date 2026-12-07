@@ -149,6 +149,13 @@ test('provider capability inference and parseOauthProviders validation', () => {
 	assert.throws(() => providers.normalizeServiceSelections(providers.github.services, ['notifications:write'], { strict: true, providerId: 'github' }), /Unknown mode "write"/)
 	assert.throws(() => providers.normalizeServiceSelections(providers.google.services, ['bad:read:extra'], { strict: true, providerId: 'google' }), /Invalid service specification/)
 	assert.throws(() => providers.normalizeServiceSelections(providers.google.services, ['bogus'], { strict: true, providerId: 'google' }), /Unknown service "bogus"/)
+	assert.deepEqual(providers.google.traceHeaders, ['x-request-id', 'request-id'])
+	assert.deepEqual(providers.github.traceHeaders, ['x-github-request-id', 'x-request-id', 'request-id'])
+	const customTrace = providers.createProvider({
+		id: 'custom_trace',
+		traceHeaders: [' X-Trace-Id ', 'x-request-id']
+	})
+	assert.deepEqual(customTrace.traceHeaders, ['x-trace-id', 'x-request-id', 'request-id'])
 	assert.throws(() => providers.createProvider({
 		id: 'bad-empty',
 		name: 'Bad Empty',

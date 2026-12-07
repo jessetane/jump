@@ -9,6 +9,7 @@ import {
 	attachAuth,
 	drainSilently,
 	executeBufferedUpstream,
+	extractRequestId,
 	isFormContentType,
 	isTextBodyMime,
 	normalizeUpstreamError,
@@ -164,10 +165,12 @@ async function runProxyCall ({ auth, providerName, url, method, app, headers, ex
 		targetAppId: null,
 		resolvedUrl: String(url),
 		allowed: false,
-		credentials: null
+		credentials: null,
+		requestId: null
 	}
 	const recordLog = (status, error = null) => {
 		const safeError = typeof error === 'string' ? redactCredentialText(error, logState.credentials) : error
+		const safeRequestId = typeof logState.requestId === 'string' ? redactCredentialText(logState.requestId, logState.credentials) : null
 		db.logs.create({
 			userId: session.userId,
 			sessionId: session.id,
@@ -178,7 +181,8 @@ async function runProxyCall ({ auth, providerName, url, method, app, headers, ex
 			allowed: logState.allowed,
 			status,
 			duration: Date.now() - start,
-			error: safeError
+			error: safeError,
+			requestId: safeRequestId
 		})
 	}
 	try {
@@ -208,7 +212,10 @@ async function request (opts = {}, auth) {
 			body,
 			baseHeaders,
 			timeoutMs,
-			onStatus: s => { upstreamStatus = s },
+			onResponse: ({ status, headers: resHeaders }) => {
+				upstreamStatus = status
+				logState.requestId = extractRequestId(resHeaders, provider.traceHeaders)
+			},
 			onSameOriginRedirect: ({ url: nextUrl, method: nextMethod, hasBody }) => {
 				logState.allowed = false
 				logState.resolvedUrl = nextUrl
@@ -259,6 +266,7 @@ async function stream (opts = {}, auth, req, res) {
 			timeoutMs
 		})
 		const status = upstreamRes.statusCode || 502
+		logState.requestId = extractRequestId(upstreamRes.headers, provider.traceHeaders)
 		const rawLocation = upstreamRes.headers.location
 		let cleanedLocation = null
 		if (rawLocation !== undefined) {

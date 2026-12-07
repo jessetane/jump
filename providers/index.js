@@ -7,6 +7,7 @@ import githubConfig from './github.js'
 
 export {
 	RESERVED_PROVIDERS,
+	DEFAULT_TRACE_HEADERS,
 	isValidProviderId,
 	parseProviderTool,
 	createProvider,
@@ -25,6 +26,7 @@ export {
 	github
 }
 
+const DEFAULT_TRACE_HEADERS = ['x-request-id', 'request-id']
 const PROVIDER_ID_PATTERN = /^[a-z0-9_-]+$/
 const RESERVED_PROVIDERS = new Set(['self', 'health', 'whoami', 'logins', 'sessions', 'apps', 'links', 'shares', 'logs', '__proto__', 'constructor', 'prototype'])
 
@@ -313,6 +315,8 @@ function createProvider (config) {
 	const verifiedEmail = Boolean(rawConfig.verifiedEmail || oauth?.verifiedEmail)
 	const supportsAuth = Boolean(oauth && oauth.userInfoUrl && oauth.extractAccount)
 	const supportsApp = !oauth || Boolean(baseUrl || allowedHosts.length > 0 || services)
+	const customTrace = Array.isArray(rawConfig.traceHeaders) ? rawConfig.traceHeaders : []
+	const traceHeaders = [...new Set([...customTrace, ...DEFAULT_TRACE_HEADERS].map(h => String(h || '').trim().toLowerCase()).filter(Boolean))]
 	return {
 		id,
 		name: label,
@@ -321,6 +325,7 @@ function createProvider (config) {
 		verifiedEmail,
 		supportsAuth,
 		supportsApp,
+		traceHeaders,
 		...(services && { services }),
 		...(impliedScopes && { impliedScopes }),
 		...(baseScopes.length > 0 && { baseScopes }),

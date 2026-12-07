@@ -1,9 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { PassThrough, Readable } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
 import { VIRTUAL_UPSTREAM_IP, useServer, baseUrl, testDbPath, createTestSession, withUpstream, withDnsTest, withEnv, withMockFetch, mcp, req, db, providers, proxy, upstream, netMod, utilMod } from './helpers.js'
 
@@ -998,4 +1003,111 @@ test('upstream 4xx/5xx error echoes redact injected query and header secrets fro
 			assert.match(entry.error, /api_key=\[REDACTED\]/)
 		}
 	})
+})
+
+test('upstream trace headers are captured in audit logs across buffered, streaming, error, and legacy-DB paths', async () => {
+	assert.equal(upstream.extractRequestId(null), null)
+	assert.equal(upstream.extractRequestId(new Headers({ 'Request-Id': '  req_hdr_1\r\n ' })), 'req_hdr_1')
+	assert.equal(upstream.extractRequestId({ 'x-request-id': ['req_arr_1', 'req_arr_2'] }), 'req_arr_1')
+	assert.equal(upstream.extractRequestId({ 'x-github-request-id': 'gh_1', 'x-vendor-tid': 'tid_1' }, ['x-vendor-tid', 'x-github-request-id']), 'tid_1')
+	await withUpstream((r, upstreamRes) => {
+		const u = new URL(r.url, 'https://upstream.test')
+		if (u.pathname === '/ok') {
+			upstreamRes.statusCode = 200
+			upstreamRes.setHeader('request-id', 'req_ok_123')
+			upstreamRes.setHeader('content-type', 'application/json')
+			upstreamRes.end(JSON.stringify({ ok: true }))
+			return
+		}
+		if (u.pathname === '/fail') {
+			upstreamRes.statusCode = 502
+			upstreamRes.setHeader('x-request-id', 'req_fail_456')
+			upstreamRes.setHeader('content-type', 'application/json')
+			upstreamRes.end(JSON.stringify({ error: 'bad gateway' }))
+			return
+		}
+		upstreamRes.statusCode = 200
+		upstreamRes.setHeader('x-request-id', 'req_tok=trace_secret_tok')
+		upstreamRes.setHeader('content-type', 'application/json')
+		upstreamRes.end(JSON.stringify({ ok: true }))
+	}, async ({ url: upstreamUrl }) => {
+		const { user, session } = createTestSession({ account: 'trace-id@example.com', admin: true, withApp: false })
+		const app = db.apps.create({
+			userId: user.id,
+			provider: 'trace_prov',
+			type: 'static',
+			name: 'Trace API',
+			baseUrl: upstreamUrl,
+			credentials: { headers: { authorization: 'Bearer trace_secret_tok' } }
+		})
+		db.links.create({ sessionId: session.id, appId: app.id })
+		assert.equal((await mcp(session.token, 'trace_prov_api', { url: '/ok' })).isError, undefined)
+		assert.equal((await mcp(session.token, 'trace_prov_api', { url: '/fail' })).isError, true)
+		assert.equal((await req('GET', '/api/trace_prov/ok', { token: session.token })).status, 200)
+		assert.equal((await req('GET', '/api/trace_prov/fail', { token: session.token })).status, 502)
+		assert.equal((await mcp(session.token, 'trace_prov_api', { url: '/redact' })).isError, undefined)
+		const listRes = JSON.parse((await mcp(session.token, 'admin', { action: 'list_logs', provider: 'trace_prov', limit: 10 })).content[0].text).logs
+		assert.equal(listRes.length, 5)
+		assert.equal(listRes[4].requestId, 'req_ok_123')
+		assert.equal(listRes[3].requestId, 'req_fail_456')
+		assert.equal(listRes[2].requestId, 'req_ok_123')
+		assert.equal(listRes[1].requestId, 'req_fail_456')
+		assert.equal(listRes[0].requestId, 'req_tok=[REDACTED]')
+	})
+	await withUpstream((r, upstreamRes) => {
+		upstreamRes.statusCode = 200
+		upstreamRes.setHeader('x-github-request-id', 'gh_req_789')
+		upstreamRes.setHeader('content-type', 'application/json')
+		upstreamRes.end(JSON.stringify({ login: 'octocat' }))
+	}, async ({ url: upstreamUrl }) => {
+		const { user, session } = createTestSession({ account: 'gh-trace@example.com', admin: true, withApp: false })
+		const ghApp = db.apps.create({
+			userId: user.id,
+			provider: 'github',
+			type: 'static',
+			name: 'GHE Trace',
+			baseUrl: upstreamUrl,
+			credentials: { headers: { authorization: 'Bearer ghp_trace' } }
+		})
+		db.links.create({ sessionId: session.id, appId: ghApp.id })
+		assert.equal((await mcp(session.token, 'github_api', { url: '/user' })).isError, undefined)
+		const ghLogs = db.logs.listByUserId(user.id, { provider: 'github' })
+		assert.equal(ghLogs[0].requestId, 'gh_req_789')
+	})
+	const migDbPath = path.join(os.tmpdir(), `jump-logs-mig-${process.pid}.db`)
+	const rootDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+	try {
+		const oldDb = new DatabaseSync(migDbPath)
+		oldDb.exec(`
+			CREATE TABLE users (id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL);
+			CREATE TABLE logs (
+				id TEXT PRIMARY KEY,
+				user_id TEXT NOT NULL,
+				session_id TEXT,
+				app_id TEXT,
+				provider TEXT NOT NULL,
+				method TEXT NOT NULL,
+				url TEXT NOT NULL,
+				allowed INTEGER NOT NULL,
+				status INTEGER,
+				duration INTEGER,
+				error TEXT,
+				created TEXT NOT NULL
+			);
+		`)
+		oldDb.close()
+		const mig = spawnSync(process.execPath, [
+			'--input-type=module',
+			'-e',
+			"import * as db from './db/index.js'; const u = db.users.create(); const l = db.logs.create({ userId: u.id, provider: 'stripe', method: 'GET', url: 'https://api.stripe.com/v1/charges', allowed: true, status: 200, requestId: 'req_mig_1' }); console.log(JSON.stringify(db.logs.listByUserId(u.id))); if (l.requestId !== 'req_mig_1') process.exit(1);"
+		], {
+			cwd: rootDir,
+			env: { ...process.env, DB_PATH: migDbPath },
+			encoding: 'utf8'
+		})
+		assert.equal(mig.status, 0, mig.stderr)
+		assert.equal(JSON.parse(mig.stdout.trim())[0].requestId, 'req_mig_1')
+	} finally {
+		for (const suffix of ['', '-wal', '-shm', '.key']) fs.rmSync(`${migDbPath}${suffix}`, { force: true })
+	}
 })

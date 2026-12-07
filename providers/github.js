@@ -2,6 +2,7 @@ export default {
 	id: 'github',
 	name: 'GitHub',
 	baseUrl: 'https://api.github.com',
+	traceHeaders: ['x-github-request-id'],
 	oauth: {
 		authUrl: 'https://github.com/login/oauth/authorize',
 		tokenUrl: 'https://github.com/login/oauth/access_token',

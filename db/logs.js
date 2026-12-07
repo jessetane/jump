@@ -12,6 +12,7 @@ export {
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_URL_LEN = 2048
 const MAX_ERROR_LEN = 2048
+const MAX_REQUEST_ID_LEN = 256
 
 function truncate (str, maxLen) {
 	if (typeof str !== 'string') return null
@@ -32,6 +33,7 @@ function init () {
 			status INTEGER,
 			duration INTEGER,
 			error TEXT,
+			request_id TEXT,
 			created TEXT NOT NULL,
 			FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 		);
@@ -39,6 +41,10 @@ function init () {
 		CREATE INDEX IF NOT EXISTS idx_logs_user_created ON logs(user_id, created DESC);
 		CREATE INDEX IF NOT EXISTS idx_logs_session_created ON logs(session_id, created DESC);
 	`)
+	const cols = sqlite.prepare("PRAGMA table_info('logs')").all()
+	if (!cols.some(c => c.name === 'request_id')) {
+		sqlite.exec('ALTER TABLE logs ADD COLUMN request_id TEXT;')
+	}
 }
 
 function format (row) {
@@ -56,6 +62,7 @@ function format (row) {
 		status: row.status,
 		duration: row.duration,
 		error: row.error,
+		...(row.request_id ? { requestId: row.request_id } : {}),
 		created: row.created
 	}
 }
@@ -77,16 +84,18 @@ function create (opts = {}) {
 		allowed,
 		status = null,
 		duration = null,
-		error = null
+		error = null,
+		requestId = null
 	} = opts
 	const created = new Date().toISOString()
 	const allowedInt = allowed ? 1 : 0
 	const safeUrl = truncate(String(url || ''), MAX_URL_LEN)
 	const safeError = error ? truncate(String(error), MAX_ERROR_LEN) : null
+	const safeRequestId = requestId ? truncate(String(requestId), MAX_REQUEST_ID_LEN) : null
 	sqlite.prepare(`
-		INSERT INTO logs (id, user_id, session_id, app_id, provider, method, url, allowed, status, duration, error, created)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`).run(id, userId, sessionId, appId, provider, method, safeUrl, allowedInt, status, duration, safeError, created)
+		INSERT INTO logs (id, user_id, session_id, app_id, provider, method, url, allowed, status, duration, error, request_id, created)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`).run(id, userId, sessionId, appId, provider, method, safeUrl, allowedInt, status, duration, safeError, safeRequestId, created)
 	return format({
 		id,
 		user_id: userId,
@@ -99,6 +108,7 @@ function create (opts = {}) {
 		status,
 		duration,
 		error: safeError,
+		request_id: safeRequestId,
 		created
 	})
 }
