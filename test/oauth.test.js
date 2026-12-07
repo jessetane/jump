@@ -1400,3 +1400,178 @@ test('findSubsumedTokens derives forced subsumed modes generically for Google, G
 		assert.deepEqual(Array.from(activeScopes).sort(), ['x', 'y', 'z'])
 	})
 })
+
+test('QuickBooks OAuth app connect stores realm baseUrl, uses Basic token auth/refresh/revoke, validates realmId, and rejects login auth', async () => {
+	const { session } = createTestSession({ account: 'qb-owner@example.com', admin: true })
+	await withEnv({ QUICKBOOKS_CLIENT_ID: 'qb-cid', QUICKBOOKS_CLIENT_SECRET: 'qb-csec', QUICKBOOKS_ENV: undefined }, async () => {
+		const consentDeny = await req('POST', '/oauth/authorize/consent', {
+			headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ provider: 'quickbooks' }).toString(),
+			redirect: 'manual'
+		})
+		assert.equal(consentDeny.status, 400)
+		assert.equal((await mcp(session.token, 'admin', { action: 'link_login', provider: 'quickbooks' })).isError, true)
+		const connectRes = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'quickbooks', name: 'QB Prod' })).content[0].text)
+		const setupCode = new URL(connectRes.connectUrl).searchParams.get('code')
+		const connectPage = await req('GET', `/providers/quickbooks/connect?code=${encodeURIComponent(setupCode)}`)
+		assert.equal(connectPage.status, 200)
+		assert.equal(connectPage.text.includes('Select which'), false)
+		const consentRedirect = await req('POST', '/providers/quickbooks/consent', {
+			headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ code: setupCode, app_name: 'QB Prod' }).toString(),
+			redirect: 'manual'
+		})
+		assert.equal(consentRedirect.status, 302)
+		const intuitLoc = new URL(consentRedirect.headers.get('location'))
+		assert.equal(intuitLoc.origin + intuitLoc.pathname, 'https://appcenter.intuit.com/connect/oauth2')
+		assert.equal(intuitLoc.searchParams.get('scope'), 'com.intuit.quickbooks.accounting')
+		const state = intuitLoc.searchParams.get('state')
+		const recordedCalls = []
+		let prodCompanyName = 'Simple Machines LLC'
+		await withMockFetch(async (input, init, origFetch) => {
+			const u = typeof input === 'string' ? input : input.url
+			if (u === 'https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer') {
+				const form = new URLSearchParams(init.body)
+				recordedCalls.push({ kind: form.get('grant_type'), headers: init.headers, form })
+				return Response.json({
+					access_token: form.get('grant_type') === 'refresh_token' ? 'qb_tok_2' : 'qb_tok_1',
+					refresh_token: form.get('grant_type') === 'refresh_token' ? 'qb_ref_2' : 'qb_ref_1',
+					expires_in: 3600
+				})
+			}
+			if (u === 'https://quickbooks.api.intuit.com/v3/company/9130350001/companyinfo/9130350001') {
+				recordedCalls.push({ kind: 'companyinfo_prod', headers: init.headers })
+				return Response.json({ CompanyInfo: { CompanyName: prodCompanyName } })
+			}
+			if (u === 'https://quickbooks.api.intuit.com/v3/company/9130359999/companyinfo/9130359999') {
+				return Response.json({ CompanyInfo: { CompanyName: 'Other Co' } })
+			}
+			if (u === 'https://sandbox-quickbooks.api.intuit.com/v3/company/9130350001/companyinfo/9130350001') {
+				return Response.json({ CompanyInfo: { CompanyName: prodCompanyName } })
+			}
+			if (u === 'https://sandbox-quickbooks.api.intuit.com/v3/company/9130350002/companyinfo/9130350002') {
+				recordedCalls.push({ kind: 'companyinfo_sandbox', headers: init.headers })
+				return Response.json({ CompanyInfo: { CompanyName: "Craig's Design" } })
+			}
+			if (u === 'https://sandbox-quickbooks.api.intuit.com/v3/company/9130350003/companyinfo/9130350003') {
+				return Response.json({ CompanyInfo: {} })
+			}
+			if (u === 'https://sandbox-quickbooks.api.intuit.com/v3/company/9130350500/companyinfo/9130350500') {
+				return Response.json({ error: 'upstream error' }, { status: 500 })
+			}
+			if (u === 'https://developer.api.intuit.com/v2/oauth2/tokens/revoke') {
+				recordedCalls.push({ kind: 'revoke', headers: init.headers, body: JSON.parse(init.body) })
+				return new Response(null, { status: 200 })
+			}
+			return origFetch(input, init)
+		}, async origFetch => {
+			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${state}`)).status, 400)
+			const badRealmConsent = await req('POST', '/providers/quickbooks/consent', {
+				headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams({ code: setupCode, app_name: 'QB Prod' }).toString(),
+				redirect: 'manual'
+			})
+			const badRealmState = new URL(badRealmConsent.headers.get('location')).searchParams.get('state')
+			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${badRealmState}&realmId=../bad`)).status, 400)
+			const okConsent = await req('POST', '/providers/quickbooks/consent', {
+				headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams({ code: setupCode, app_name: 'QB Prod' }).toString(),
+				redirect: 'manual'
+			})
+			const okState = new URL(okConsent.headers.get('location')).searchParams.get('state')
+			const cbRes = await origFetch(`${baseUrl()}/oauth/callback?code=qb_code&state=${okState}&realmId=9130350001`)
+			assert.equal(cbRes.status, 200)
+			const createdApp = db.apps.listByUserId(session.userId).find(a => a.provider === 'quickbooks' && a.name === 'QB Prod')
+			assert.ok(createdApp)
+			assert.equal(createdApp.account, 'Simple Machines LLC (9130350001)')
+			assert.equal(createdApp.baseUrl, 'https://quickbooks.api.intuit.com/v3/company/9130350001')
+			const expectedBasic = `Basic ${Buffer.from('qb-cid:qb-csec').toString('base64')}`
+			assert.equal(recordedCalls[0].headers.authorization, expectedBasic)
+			assert.equal(recordedCalls[1].headers.authorization, expectedBasic)
+			const prodExchange = recordedCalls.find(c => c.kind === 'authorization_code' && c.form.get('code') === 'qb_code')
+			assert.equal(prodExchange.headers.authorization, expectedBasic)
+			assert.equal(prodExchange.form.get('client_id'), null)
+			assert.equal(prodExchange.form.get('client_secret'), null)
+			db.apps.update(createdApp.id, { expiresAt: Date.now() - 1000 })
+			const refreshed = await providers.quickbooks.resolveCredentials(db.apps.get(createdApp.id))
+			assert.equal(refreshed.headers.authorization, 'Bearer qb_tok_2')
+			const reloaded = db.apps.get(createdApp.id)
+			assert.equal(reloaded.credentials.refreshToken, 'qb_ref_2')
+			const reauthRes = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', appId: createdApp.id })).content[0].text)
+			const reauthSetup = new URL(reauthRes.connectUrl).searchParams.get('code')
+			const wrongRealmConsent = await req('POST', '/providers/quickbooks/consent', {
+				headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams({ code: reauthSetup }).toString(),
+				redirect: 'manual'
+			})
+			const wrongRealmState = new URL(wrongRealmConsent.headers.get('location')).searchParams.get('state')
+			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=qb_re&state=${wrongRealmState}&realmId=9130359999`)).status, 409)
+			await withEnv({ QUICKBOOKS_ENV: 'sandbox' }, async () => {
+				const wrongEnvConsent = await req('POST', '/providers/quickbooks/consent', {
+					headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({ code: reauthSetup }).toString(),
+					redirect: 'manual'
+				})
+				const wrongEnvState = new URL(wrongEnvConsent.headers.get('location')).searchParams.get('state')
+				assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=qb_re&state=${wrongEnvState}&realmId=9130350001`)).status, 409)
+			})
+			await withEnv({ QUICKBOOKS_ENV: 'staging' }, async () => {
+				const badEnvConsent = await req('POST', '/providers/quickbooks/consent', {
+					headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({ code: reauthSetup }).toString(),
+					redirect: 'manual'
+				})
+				const badEnvState = new URL(badEnvConsent.headers.get('location')).searchParams.get('state')
+				assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=qb_re&state=${badEnvState}&realmId=9130350001`)).status, 500)
+			})
+			prodCompanyName = 'Simple Machines Inc'
+			const renameConsent = await req('POST', '/providers/quickbooks/consent', {
+				headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams({ code: reauthSetup }).toString(),
+				redirect: 'manual'
+			})
+			const renameState = new URL(renameConsent.headers.get('location')).searchParams.get('state')
+			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=qb_re&state=${renameState}&realmId=9130350001`)).status, 200)
+			assert.equal(db.apps.get(createdApp.id).account, 'Simple Machines Inc (9130350001)')
+			assert.equal(db.apps.get(createdApp.id).baseUrl, 'https://quickbooks.api.intuit.com/v3/company/9130350001')
+			const disconnectRes = await mcp(session.token, 'admin', { action: 'disconnect_app', appId: createdApp.id })
+			assert.equal(disconnectRes.isError, undefined)
+			const revokeCall = recordedCalls.find(c => c.kind === 'revoke')
+			assert.equal(revokeCall.headers.authorization, expectedBasic)
+			assert.deepEqual(revokeCall.body, { token: 'qb_ref_1' })
+			await withEnv({ QUICKBOOKS_ENV: 'sandbox' }, async () => {
+				const sbConnect = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'quickbooks', name: 'QB Sandbox' })).content[0].text)
+				const sbSetup = new URL(sbConnect.connectUrl).searchParams.get('code')
+				const sbConsent = await req('POST', '/providers/quickbooks/consent', {
+					headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({ code: sbSetup, app_name: 'QB Sandbox' }).toString(),
+					redirect: 'manual'
+				})
+				const sbState = new URL(sbConsent.headers.get('location')).searchParams.get('state')
+				const sbCb = await origFetch(`${baseUrl()}/oauth/callback?code=qb_sb&state=${sbState}&realmId=9130350002`)
+				assert.equal(sbCb.status, 200)
+				const sbApp = db.apps.listByUserId(session.userId).find(a => a.provider === 'quickbooks' && a.name === 'QB Sandbox')
+				assert.equal(sbApp.account, "Craig's Design (9130350002)")
+				assert.equal(sbApp.baseUrl, 'https://sandbox-quickbooks.api.intuit.com/v3/company/9130350002')
+				const noNameConnect = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'quickbooks', name: 'QB Unnamed' })).content[0].text)
+				const noNameSetup = new URL(noNameConnect.connectUrl).searchParams.get('code')
+				const errConsent = await req('POST', '/providers/quickbooks/consent', {
+					headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({ code: noNameSetup, app_name: 'QB Unnamed' }).toString(),
+					redirect: 'manual'
+				})
+				const errState = new URL(errConsent.headers.get('location')).searchParams.get('state')
+				assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=qb_err&state=${errState}&realmId=9130350500`)).status, 502)
+				const noNameConsent = await req('POST', '/providers/quickbooks/consent', {
+					headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({ code: noNameSetup, app_name: 'QB Unnamed' }).toString(),
+					redirect: 'manual'
+				})
+				const noNameState = new URL(noNameConsent.headers.get('location')).searchParams.get('state')
+				assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=qb_noname&state=${noNameState}&realmId=9130350003`)).status, 200)
+				const noNameApp = db.apps.listByUserId(session.userId).find(a => a.provider === 'quickbooks' && a.name === 'QB Unnamed')
+				assert.equal(noNameApp.account, '9130350003')
+			})
+		})
+	})
+})

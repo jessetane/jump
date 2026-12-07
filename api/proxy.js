@@ -158,8 +158,13 @@ async function runProxyCall ({ auth, providerName, url, method, app, headers, ex
 	const start = Date.now()
 	const normalizedMethod = normalizeMethod(method)
 	const baseHeaders = sanitizeCallerHeaders(headers, extraStrip)
-	baseHeaders['user-agent'] ||= getUserAgent()
 	const provider = getProvider(providerName)
+	for (const [k, v] of Object.entries(provider.defaultHeaders || {})) {
+		if (!baseHeaders[k] || (k === 'accept' && baseHeaders[k].trim() === '*/*')) {
+			baseHeaders[k] = v
+		}
+	}
+	baseHeaders['user-agent'] ||= getUserAgent()
 	const timeoutMs = positiveNumberEnv('UPSTREAM_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
 	const logState = {
 		targetAppId: null,

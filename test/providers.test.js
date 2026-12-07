@@ -168,3 +168,91 @@ test('provider capability inference and parseOauthProviders validation', () => {
 		}
 	}), /must define at least one non-empty mode/)
 })
+
+test('QuickBooks provider metadata, URL pinning, defaultHeaders, and generic basic-auth / fetchAccount hooks', async () => {
+	assert.equal(providers.quickbooks.id, 'quickbooks')
+	assert.equal(providers.quickbooks.supportsAuth, false)
+	assert.equal(providers.quickbooks.supportsApp, true)
+	assert.deepEqual(providers.quickbooks.traceHeaders, ['intuit_tid', 'x-request-id', 'request-id'])
+	assert.deepEqual({ ...providers.quickbooks.defaultHeaders }, { accept: 'application/json' })
+	await withEnv({ QUICKBOOKS_CLIENT_ID: 'qb-id', QUICKBOOKS_CLIENT_SECRET: 'qb-sec', OAUTH_PROVIDERS: undefined }, async () => {
+		assert.equal(providers.isOauthProviderAllowed(providers.quickbooks, 'app'), true)
+		assert.equal(providers.isOauthProviderAllowed(providers.quickbooks, 'auth'), false)
+		assert.throws(() => providers.parseOauthProviders('quickbooks:auth'), /does not support "auth"/)
+		const authUrl = new URL(providers.quickbooks.buildAuthUrl({
+			state: 'qb-state',
+			callbackUrl: 'http://localhost:8080/oauth/callback'
+		}))
+		assert.equal(authUrl.origin + authUrl.pathname, 'https://appcenter.intuit.com/connect/oauth2')
+		assert.equal(authUrl.searchParams.get('client_id'), 'qb-id')
+		assert.equal(authUrl.searchParams.get('redirect_uri'), 'http://localhost:8080/oauth/callback')
+		assert.equal(authUrl.searchParams.get('response_type'), 'code')
+		assert.equal(authUrl.searchParams.get('scope'), 'com.intuit.quickbooks.accounting')
+		assert.equal(authUrl.searchParams.get('state'), 'qb-state')
+	})
+	const prodApp = { baseUrl: 'https://quickbooks.api.intuit.com/v3/company/913035' }
+	const resolvedRel = providers.quickbooks.normalizeTargetUrl('query?query=SELECT * FROM Invoice', prodApp)
+	assert.equal(resolvedRel, 'https://quickbooks.api.intuit.com/v3/company/913035/query?query=SELECT * FROM Invoice')
+	assert.equal(providers.quickbooks.isAllowedUrl(resolvedRel, prodApp).allowed, true)
+	assert.equal(providers.quickbooks.isAllowedUrl('https://quickbooks.api.intuit.com/v3/company/999999/companyinfo/999999', prodApp).allowed, false)
+	assert.equal(providers.quickbooks.isAllowedUrl('https://quickbooks.api.intuit.com/v3/company/9130350/query', prodApp).allowed, false)
+	assert.equal(providers.quickbooks.isAllowedUrl('https://sandbox-quickbooks.api.intuit.com/v3/company/913035/query', prodApp).allowed, false)
+	assert.equal(providers.quickbooks.isAllowedUrl('https://evil.example.com/v3/company/913035/query', prodApp).allowed, false)
+	assert.equal(providers.quickbooks.isAllowedUrl('https://quickbooks.api.intuit.com/v3/company/913035/query', {}).allowed, false)
+	const customBasic = providers.createProvider({
+		id: 'custom_basic',
+		defaultHeaders: { Accept: 'application/json', 'X-Custom': '1' },
+		oauth: {
+			authUrl: 'https://auth.example.test/authorize',
+			tokenUrl: 'https://auth.example.test/token',
+			tokenAuthMethod: 'basic',
+			async fetchAccount ({ query }) {
+				return {
+					account: `tenant:${query?.tenant}`,
+					baseUrl: `https://api.example.test/v1/${query?.tenant}`
+				}
+			}
+		}
+	})
+	assert.equal(customBasic.supportsApp, true)
+	assert.equal(customBasic.supportsAuth, false)
+	assert.deepEqual({ ...customBasic.defaultHeaders }, { accept: 'application/json', 'x-custom': '1' })
+	await withEnv({ CUSTOM_BASIC_CLIENT_ID: 'cid', CUSTOM_BASIC_CLIENT_SECRET: 'csec' }, async () => {
+		const tokenRequests = []
+		await withMockFetch(async (input, init) => {
+			tokenRequests.push({
+				url: String(input),
+				headers: init.headers,
+				body: init.body
+			})
+			return Response.json({
+				access_token: 'tok_new',
+				refresh_token: 'ref_rotated',
+				expires_in: 3600
+			})
+		}, async () => {
+			const exchanged = await customBasic.exchangeCode({
+				code: 'auth_code',
+				callbackUrl: 'http://localhost:8080/oauth/callback',
+				query: { tenant: 'acme' }
+			})
+			assert.equal(exchanged.account, 'tenant:acme')
+			assert.equal(exchanged.baseUrl, 'https://api.example.test/v1/acme')
+			assert.equal(exchanged.refreshToken, 'ref_rotated')
+			assert.equal(tokenRequests[0].headers.authorization, `Basic ${Buffer.from('cid:csec').toString('base64')}`)
+			const form = new URLSearchParams(tokenRequests[0].body)
+			assert.equal(form.get('grant_type'), 'authorization_code')
+			assert.equal(form.get('client_id'), null)
+			assert.equal(form.get('client_secret'), null)
+			const ref = await customBasic.resolveCredentials({
+				id: 'missing-row',
+				type: 'oauth',
+				expiresAt: Date.now() - 1000,
+				credentials: { accessToken: 'tok_old', refreshToken: 'ref_old' }
+			})
+			assert.equal(ref.headers.authorization, 'Bearer tok_new')
+			assert.equal(tokenRequests[1].headers.authorization, `Basic ${Buffer.from('cid:csec').toString('base64')}`)
+			assert.equal(new URLSearchParams(tokenRequests[1].body).get('client_secret'), null)
+		})
+	})
+})

@@ -492,7 +492,7 @@ function submitVerify ({ code, appIds, ip, ua }) {
 	})
 }
 
-async function exchangeUpstreamCallback ({ code, error, errorDescription, state: rawState, base }) {
+async function exchangeUpstreamCallback ({ code, error, errorDescription, state: rawState, base, query = null }) {
 	if (!code) {
 		const errorName = error || 'no code'
 		const detail = errorDescription ? `${errorName} (${String(errorDescription).slice(0, 200)})` : errorName
@@ -510,7 +510,7 @@ async function exchangeUpstreamCallback ({ code, error, errorDescription, state:
 	const callbackUrl = `${base}/oauth/callback`
 	let exchanged
 	try {
-		exchanged = await provider.exchangeCode({ code, callbackUrl })
+		exchanged = await provider.exchangeCode({ code, callbackUrl, query })
 	} catch (err) {
 		if (!err.status || err.status === 500) throw err
 		console.error(`${provider.name} token exchange failed:`, err.data || err.message)

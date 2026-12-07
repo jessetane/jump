@@ -729,7 +729,11 @@ function submitProviderConsent ({ providerName, code = null, reauthAppId: submit
 }
 
 function completeConnect ({ provider, oauthState, exchanged }) {
-	const { accessToken, refreshToken, expiresAt, scopes, account } = exchanged
+	const { accessToken, refreshToken, expiresAt, scopes, account, baseUrl } = exchanged
+	const normalizedBaseUrl = baseUrl ? validateBaseUrl(baseUrl) : null
+	if (baseUrl && !normalizedBaseUrl) {
+		throw httpError(400, `Invalid upstream base URL returned by ${provider.name}.`)
+	}
 	const session = oauthState.sessionId ? db.sessions.getActive(oauthState.sessionId) : null
 	if (!session || !session.admin) {
 		throw httpError(403, 'Access denied: admin session required.', { logDetail: `GET /oauth/callback (${provider.id} connect) rejected: admin session required` })
@@ -740,9 +744,16 @@ function completeConnect ({ provider, oauthState, exchanged }) {
 		if (!existingApp) {
 			throw httpError(403, 'Access denied: unauthorized re-authentication request.', { logDetail: `GET /oauth/callback (${provider.id} connect) rejected: unauthorized re-authentication request` })
 		}
-		const expectedAccount = existingApp.account
-		if (expectedAccount && String(account).trim().toLowerCase() !== String(expectedAccount).trim().toLowerCase()) {
-			throw httpError(409, `Re-authentication failed: expected account "${expectedAccount}", got "${account}".`, { logDetail: `GET /oauth/callback (${provider.id} reauth=${existingApp.id}) failed: upstream account mismatch` })
+		if (existingApp.baseUrl || normalizedBaseUrl) {
+			const expectedBase = existingApp.baseUrl ? (validateBaseUrl(existingApp.baseUrl) || existingApp.baseUrl) : null
+			if (expectedBase !== normalizedBaseUrl) {
+				throw httpError(409, `Re-authentication failed: expected base URL "${existingApp.baseUrl || ''}", got "${normalizedBaseUrl || ''}".`, { logDetail: `GET /oauth/callback (${provider.id} reauth=${existingApp.id}) failed: upstream baseUrl mismatch` })
+			}
+		} else {
+			const expectedAccount = existingApp.account
+			if (expectedAccount && String(account).trim().toLowerCase() !== String(expectedAccount).trim().toLowerCase()) {
+				throw httpError(409, `Re-authentication failed: expected account "${expectedAccount}", got "${account}".`, { logDetail: `GET /oauth/callback (${provider.id} reauth=${existingApp.id}) failed: upstream account mismatch` })
+			}
 		}
 	}
 	if (oauthState.setupStateId && !db.states.consumeStateById(oauthState.setupStateId)) {
@@ -760,7 +771,8 @@ function completeConnect ({ provider, oauthState, exchanged }) {
 			},
 			account,
 			expiresAt,
-			scopes: scopes || existingApp?.scopes
+			scopes: scopes || existingApp?.scopes,
+			...(normalizedBaseUrl && { baseUrl: normalizedBaseUrl })
 		},
 		createData: {
 			userId: session.userId,
@@ -774,6 +786,7 @@ function completeConnect ({ provider, oauthState, exchanged }) {
 			},
 			expiresAt,
 			scopes: scopes || null,
+			...(normalizedBaseUrl && { baseUrl: normalizedBaseUrl }),
 			policy: oauthState.policy ?? null
 		}
 	})

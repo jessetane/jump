@@ -4,6 +4,7 @@ import { positiveNumberEnv, getUserAgent, httpError } from '../util.js'
 import { dedupeImpliedScopes } from '../public/oauth-scopes.js'
 import googleConfig from './google.js'
 import githubConfig from './github.js'
+import quickbooksConfig from './quickbooks.js'
 
 export {
 	RESERVED_PROVIDERS,
@@ -23,7 +24,8 @@ export {
 	fetchOauth,
 	fetchOauthJson,
 	google,
-	github
+	github,
+	quickbooks
 }
 
 const DEFAULT_TRACE_HEADERS = ['x-request-id', 'request-id']
@@ -42,10 +44,12 @@ function parseProviderTool (toolName) {
 
 const google = createProvider(googleConfig)
 const github = createProvider(githubConfig)
+const quickbooks = createProvider(quickbooksConfig)
 
 const providers = Object.assign(Object.create(null), {
 	google,
-	github
+	github,
+	quickbooks
 })
 
 const DEFAULT_OAUTH_TIMEOUT_MS = 30000
@@ -254,12 +258,25 @@ async function fetchOauthJson (url, opts, label, action, fallbackErrorMsg) {
 	return parseOAuthResponse(res, rawText, fallbackErrorMsg)
 }
 
-async function fetchOauthToken (url, form, label, action, fallbackErrorMsg) {
-	const data = await fetchOauthJson(url, { form }, label, action, fallbackErrorMsg)
+async function fetchOauthToken (url, requestOpts, label, action, fallbackErrorMsg) {
+	const data = await fetchOauthJson(url, requestOpts, label, action, fallbackErrorMsg)
 	if (typeof data.access_token !== 'string' || !data.access_token.trim()) {
 		throw httpError(502, `${fallbackErrorMsg}: missing access_token`, { data })
 	}
 	return data
+}
+
+function buildTokenRequest (tokenAuthMethod, clientId, clientSecret, form) {
+	if (tokenAuthMethod === 'basic') {
+		const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64')
+		return {
+			headers: { authorization: `Basic ${basic}` },
+			form
+		}
+	}
+	return {
+		form: { ...form, client_id: clientId, client_secret: clientSecret }
+	}
 }
 
 function requireOauthEnv (envPrefix) {
@@ -313,10 +330,21 @@ function createProvider (config) {
 		: null
 	const envPrefix = id.toUpperCase()
 	const verifiedEmail = Boolean(rawConfig.verifiedEmail || oauth?.verifiedEmail)
+	if (oauth && !oauth.fetchAccount && !(oauth.userInfoUrl && oauth.extractAccount)) {
+		throw new Error(`OAuth provider "${id}" must define fetchAccount or userInfoUrl + extractAccount`)
+	}
 	const supportsAuth = Boolean(oauth && oauth.userInfoUrl && oauth.extractAccount)
-	const supportsApp = !oauth || Boolean(baseUrl || allowedHosts.length > 0 || services)
+	const supportsApp = !oauth || Boolean(baseUrl || allowedHosts.length > 0 || services || oauth.fetchAccount)
 	const customTrace = Array.isArray(rawConfig.traceHeaders) ? rawConfig.traceHeaders : []
 	const traceHeaders = [...new Set([...customTrace, ...DEFAULT_TRACE_HEADERS].map(h => String(h || '').trim().toLowerCase()).filter(Boolean))]
+	const defaultHeaders = Object.create(null)
+	for (const [k, v] of Object.entries(rawConfig.defaultHeaders || {})) {
+		const key = String(k || '').trim().toLowerCase()
+		if (key && v !== undefined && v !== null) {
+			defaultHeaders[key] = String(v)
+		}
+	}
+	Object.freeze(defaultHeaders)
 	return {
 		id,
 		name: label,
@@ -326,6 +354,7 @@ function createProvider (config) {
 		supportsAuth,
 		supportsApp,
 		traceHeaders,
+		defaultHeaders,
 		...(services && { services }),
 		...(impliedScopes && { impliedScopes }),
 		...(baseScopes.length > 0 && { baseScopes }),
@@ -361,23 +390,41 @@ function createProvider (config) {
 				u.searchParams.set('state', state)
 				return u.toString()
 			},
-			async exchangeCode ({ code, callbackUrl }) {
+			async exchangeCode ({ code, callbackUrl, query = null }) {
 				const { clientId, clientSecret } = requireOauthEnv(envPrefix)
 				const asBadGateway = fn => fn().catch(err => {
 					if (err.status !== 504) err.status = 502
 					throw err
 				})
-				const tokenData = await asBadGateway(() => fetchOauthToken(oauth.tokenUrl, {
-					code,
-					client_id: clientId,
-					client_secret: clientSecret,
-					redirect_uri: callbackUrl,
-					grant_type: 'authorization_code'
-				}, label, 'exchanging authorization code', `Failed to exchange authorization code with ${label}`))
-				const userInfo = await asBadGateway(() => fetchOauthJson(oauth.userInfoUrl, {
-					headers: { authorization: `Bearer ${tokenData.access_token}` }
-				}, label, 'fetching user info', 'Failed to fetch user info'))
-				const account = oauth.extractAccount ? oauth.extractAccount(userInfo) : null
+				const tokenData = await asBadGateway(() => fetchOauthToken(
+					oauth.tokenUrl,
+					buildTokenRequest(oauth.tokenAuthMethod, clientId, clientSecret, {
+						code,
+						redirect_uri: callbackUrl,
+						grant_type: 'authorization_code'
+					}),
+					label,
+					'exchanging authorization code',
+					`Failed to exchange authorization code with ${label}`
+				))
+				let resolved
+				if (oauth.fetchAccount) {
+					resolved = await oauth.fetchAccount({
+						accessToken: tokenData.access_token,
+						tokenData,
+						query,
+						fetchJson: (url, action, fallbackMsg) => asBadGateway(() => fetchOauthJson(url, {
+							headers: { authorization: `Bearer ${tokenData.access_token}` }
+						}, label, action || 'fetching account info', fallbackMsg || 'Failed to fetch account info'))
+					})
+				} else {
+					const userInfo = await asBadGateway(() => fetchOauthJson(oauth.userInfoUrl, {
+						headers: { authorization: `Bearer ${tokenData.access_token}` }
+					}, label, 'fetching user info', 'Failed to fetch user info'))
+					resolved = { account: oauth.extractAccount ? oauth.extractAccount(userInfo) : null }
+				}
+				const account = resolved?.account || null
+				const resolvedBaseUrl = resolved?.baseUrl || null
 				if (!account) {
 					throw httpError(400, `Could not retrieve account identifier from ${label}.`)
 				}
@@ -386,7 +433,8 @@ function createProvider (config) {
 					refreshToken: tokenData.refresh_token || null,
 					expiresAt: tokenData.expires_in ? Date.now() + (tokenData.expires_in * 1000) : null,
 					scopes: tokenData.scope || null,
-					account
+					account,
+					...(resolvedBaseUrl && { baseUrl: resolvedBaseUrl })
 				}
 			},
 			async revokeToken (appToken) {
@@ -427,12 +475,16 @@ function createProvider (config) {
 					const { clientId, clientSecret } = requireOauthEnv(envPrefix)
 					let data
 					try {
-						data = await fetchOauthToken(oauth.tokenUrl, {
-							client_id: clientId,
-							client_secret: clientSecret,
-							refresh_token: creds.refreshToken,
-							grant_type: 'refresh_token'
-						}, label, 'refreshing access token', `Failed to refresh ${label} token`)
+						data = await fetchOauthToken(
+							oauth.tokenUrl,
+							buildTokenRequest(oauth.tokenAuthMethod, clientId, clientSecret, {
+								refresh_token: creds.refreshToken,
+								grant_type: 'refresh_token'
+							}),
+							label,
+							'refreshing access token',
+							`Failed to refresh ${label} token`
+						)
 					} catch (err) {
 						if (err.status >= 500 || err.data?.error === 'invalid_client' || err.data?.error === 'unauthorized_client') {
 							err.status = err.status === 504 ? 504 : 502

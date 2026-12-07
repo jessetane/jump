@@ -1111,3 +1111,54 @@ test('upstream trace headers are captured in audit logs across buffered, streami
 		for (const suffix of ['', '-wal', '-shm', '.key']) fs.rmSync(`${migDbPath}${suffix}`, { force: true })
 	}
 })
+
+test('provider defaultHeaders apply Accept JSON by default for quickbooks while preserving explicit overrides and logging intuit_tid', async () => {
+	const seenAccepts = []
+	await withUpstream((r, upstreamRes) => {
+		seenAccepts.push({ url: r.url, accept: r.headers.accept || null })
+		upstreamRes.statusCode = 200
+		upstreamRes.setHeader('intuit_tid', 'intuit-tid-999')
+		upstreamRes.setHeader('content-type', r.headers.accept === 'application/pdf' ? 'application/pdf' : 'application/json')
+		upstreamRes.end(r.headers.accept === 'application/pdf' ? 'PDF_BYTES' : JSON.stringify({ ok: true }))
+	}, async ({ url: upstreamUrl }) => {
+		const { user, session } = createTestSession({ account: 'qb-proxy@example.com', admin: true, withApp: false })
+		const qbApp = db.apps.create({
+			userId: user.id,
+			provider: 'quickbooks',
+			type: 'static',
+			name: 'QB Mock',
+			baseUrl: `${upstreamUrl}/v3/company/913035`,
+			credentials: { headers: { authorization: 'Bearer qb_tok' } }
+		})
+		db.links.create({ sessionId: session.id, appId: qbApp.id })
+		const defaultRes = await mcp(session.token, 'quickbooks_api', { url: 'companyinfo/913035' })
+		assert.equal(defaultRes.isError, undefined)
+		const pdfRes = await mcp(session.token, 'quickbooks_api', {
+			url: 'invoice/1/pdf',
+			headers: { Accept: 'application/pdf' }
+		})
+		assert.equal(pdfRes.isError, undefined)
+		const streamRes = await req('GET', '/api/quickbooks/query?query=SELECT', { token: session.token })
+		assert.equal(streamRes.status, 200)
+		const streamPdfRes = await req('GET', '/api/quickbooks/invoice/1/pdf', {
+			token: session.token,
+			headers: { accept: 'application/pdf' }
+		})
+		assert.equal(streamPdfRes.status, 200)
+		const crossRealm = await mcp(session.token, 'quickbooks_api', { url: `${upstreamUrl}/v3/company/999999/companyinfo/999999` })
+		assert.equal(crossRealm.isError, true)
+		assert.deepEqual(seenAccepts, [
+			{ url: '/v3/company/913035/companyinfo/913035', accept: 'application/json' },
+			{ url: '/v3/company/913035/invoice/1/pdf', accept: 'application/pdf' },
+			{ url: '/v3/company/913035/query?query=SELECT', accept: 'application/json' },
+			{ url: '/v3/company/913035/invoice/1/pdf', accept: 'application/pdf' }
+		])
+		const qbLogs = db.logs.listByUserId(user.id, { provider: 'quickbooks' })
+		assert.equal(qbLogs[0].allowed, false)
+		assert.equal(qbLogs[0].requestId, undefined)
+		assert.equal(qbLogs[1].requestId, 'intuit-tid-999')
+		assert.equal(qbLogs[2].requestId, 'intuit-tid-999')
+		assert.equal(qbLogs[3].requestId, 'intuit-tid-999')
+		assert.equal(qbLogs[4].requestId, 'intuit-tid-999')
+	})
+})

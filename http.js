@@ -397,7 +397,8 @@ async function handleCallback (req, res, query) {
 		error: query.error,
 		errorDescription: query.error_description,
 		state: query.state,
-		base
+		base,
+		query
 	})
 	if (oauthState.mode === 'auth') {
 		sendLoginResult(res, api.oauth.completeUpstreamAuth({ provider, oauthState, exchanged, base }))
