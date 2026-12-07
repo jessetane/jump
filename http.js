@@ -27,12 +27,7 @@ async function parseOauthBody (req) {
 	if (!rawBody || !rawBody.trim()) return {}
 	const trimmed = rawBody.trim()
 	if (isJsonMime(req.headers['content-type']) || trimmed.startsWith('{')) {
-		try {
-			return parseJsonObject(trimmed, { objectError: 'Invalid JSON body' })
-		} catch (err) {
-			if (err.status !== 400) throw err
-			throw httpError(400, err.message, { code: 'invalid_request' })
-		}
+		return parseJsonObject(trimmed, { objectError: 'Invalid JSON body' })
 	}
 	return searchParamsToObject(new URLSearchParams(rawBody))
 }
@@ -255,13 +250,17 @@ async function readFormParams (req) {
 	return new URLSearchParams(await getBody(req))
 }
 
-function handleBrowserError (res, err) {
+function handleBrowserError (req, res, err) {
 	if (!err.status || err.status >= 500) throw err
 	if (err.code) {
 		sendJson(res, { error: err.code, error_description: err.message }, err.status)
 		return
 	}
-	if (err.logDetail) console.warn(`[oauth] ${err.logDetail}`)
+	if (err.logDetail) {
+		console.warn(`[oauth] ${err.logDetail}`)
+	} else if (err.status === 403) {
+		console.warn(`[oauth] ${req.method} ${req.url?.split('?')[0] || ''} rejected: ${err.message}`)
+	}
 	sendText(res, err.message, err.status)
 }
 
@@ -353,10 +352,6 @@ function formatStaticConnectResult (result) {
 }
 
 async function handleRegister (req, res) {
-	if (req.method !== 'POST') {
-		sendJson(res, { error: 'method_not_allowed' }, 405)
-		return
-	}
 	let body
 	try {
 		body = await parseJsonBody(req)
@@ -421,10 +416,6 @@ async function handleCallback (req, res, query) {
 }
 
 async function handleToken (req, res) {
-	if (req.method !== 'POST') {
-		sendText(res, 'Method Not Allowed', 405)
-		return
-	}
 	const params = await parseOauthBody(req)
 	const tokenData = api.oauth.exchangeToken(params, {
 		ip: getClientIp(req),
@@ -434,33 +425,23 @@ async function handleToken (req, res) {
 }
 
 async function handleRevoke (req, res) {
-	if (req.method !== 'POST') {
-		sendJson(res, { error: 'method_not_allowed' }, 405)
-		return
-	}
 	sendJson(res, api.oauth.revokeToken(await parseOauthBody(req)))
 }
 
-async function handleStaticConnect (req, res, query) {
-	if (req.method === 'GET') {
-		sendInitHtml(res, STATIC_CONNECT_HTML, api.apps.getStaticConnectInit(query.code || ''))
-		return
-	}
-	if (req.method !== 'POST') {
+function handleStaticConnect (req, res, query) {
+	if (req.method !== 'GET') {
 		throw httpError(405, 'Method Not Allowed')
 	}
+	sendInitHtml(res, STATIC_CONNECT_HTML, api.apps.getStaticConnectInit(query.code || ''))
+}
+
+async function handleStaticConnectSubmit (req, res) {
 	checkFormOrigin(req)
 	res.setHeader('cache-control', 'no-store')
-	try {
-		if (!isJsonMime(req.headers['content-type'])) {
-			throw httpError(415, 'Content-Type must be application/json')
-		}
-		const result = api.apps.submitStaticConnect(await parseJsonBody(req))
-		sendJson(res, formatStaticConnectResult(result))
-	} catch (err) {
-		if (!err.status || err.status >= 500) throw err
-		sendJson(res, { error: err.message }, err.status)
+	if (!isJsonMime(req.headers['content-type'])) {
+		throw httpError(415, 'Content-Type must be application/json')
 	}
+	sendJson(res, formatStaticConnectResult(api.apps.submitStaticConnect(await parseJsonBody(req))))
 }
 
 function handleProviderConnect (req, res, query, providerName, url) {
@@ -523,10 +504,17 @@ async function handleHttp (req, res, { pathname, rawPathname, url, query, token 
 	const oauthRoute = oauthRoutes[pathname]
 	if (oauthRoute) {
 		try {
+			if (req.method !== 'POST') {
+				throw httpError(405, 'Method Not Allowed', { code: 'method_not_allowed' })
+			}
 			await oauthRoute.handler(req, res)
 		} catch (err) {
 			handleOauthJsonError(res, err, oauthRoute.logWarn)
 		}
+		return
+	}
+	if (pathname === '/apps/connect' && req.method === 'POST') {
+		await handleStaticConnectSubmit(req, res)
 		return
 	}
 	try {
@@ -549,7 +537,7 @@ async function handleHttp (req, res, { pathname, rawPathname, url, query, token 
 			}
 		}
 	} catch (err) {
-		handleBrowserError(res, err)
+		handleBrowserError(req, res, err)
 		return
 	}
 	throw httpError(404, 'not found')

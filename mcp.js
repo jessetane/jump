@@ -231,26 +231,12 @@ function formatError (err, toolName = 'tool') {
 			content: [{ type: 'text', text: 'Internal Server Error' }]
 		}
 	}
-	if (err.message?.startsWith('Policy violation:')) {
-		console.warn(`[mcp] ${toolName} policy violation: ${err.message.replace(/^Policy violation:\s*/, '')}`)
-	} else if (err.message?.startsWith('Access denied:')) {
-		console.warn(`[mcp] ${toolName} access denied: ${err.message}`)
-	} else if (err.message?.startsWith('Authentication required')) {
-		console.warn(`[mcp] ${toolName} rejected: Authentication required`)
-	} else if (err.message?.startsWith('Failed to refresh ')) {
-		console.warn(`[mcp] ${err.message}`)
-	} else {
-		console.warn(`[mcp] ${toolName} error (${err.status}): ${err.message}`)
-		const providerId = err.upstream ? parseProviderTool(toolName) : null
-		const prefix = providerId ? `${getProvider(providerId).name} API Error (${err.status}): ` : ''
-		return {
-			isError: true,
-			content: [{ type: 'text', text: `${prefix}${err.message}` }]
-		}
-	}
+	console.warn(`[mcp] ${toolName} error (${err.status}): ${err.message}`)
+	const providerId = err.upstream ? parseProviderTool(toolName) : null
+	const prefix = providerId ? `${getProvider(providerId).name} API Error (${err.status}): ` : ''
 	return {
 		isError: true,
-		content: [{ type: 'text', text: err.message }]
+		content: [{ type: 'text', text: `${prefix}${err.message}` }]
 	}
 }
 

@@ -164,58 +164,31 @@ function formatLinkApp (link) {
 	}
 }
 
-function resolveSetupState (setup, expectedMode, expectedProvider = null) {
-	if (!setup || setup.mode !== expectedMode) return null
-	if (expectedProvider && setup.provider && setup.provider !== expectedProvider) return null
+function resolveSetup (setup, { mode, providerId = null, appType = null, route = null, unauthorizedMessage = 'Access denied: unauthorized update request.' }, validate) {
+	if (!setup || setup.mode !== mode) return null
+	if (providerId && setup.provider && setup.provider !== providerId) return null
 	const session = setup.sessionId ? db.sessions.getActive(setup.sessionId) : null
-	if (!session || !session.admin) return null
-	return session
-}
-
-function buildSetupContext (setup, { mode, providerId = null, appType = null } = {}) {
-	const session = resolveSetupState(setup, mode, providerId)
-	if (!session) return null
-	if (!setup.reauthAppId) {
-		return { setup, session, existingApp: null, unauthorizedApp: false }
+	if (!session?.admin) return null
+	let existingApp = null
+	if (setup.reauthAppId) {
+		existingApp = getOwnedApp(session, setup.reauthAppId, { providerId: setup.provider || providerId, type: appType })
+		if (!existingApp) {
+			throw httpError(403, unauthorizedMessage, route ? { logDetail: `${route} rejected: ${unauthorizedMessage}` } : undefined)
+		}
 	}
-	const existingApp = getOwnedApp(session, setup.reauthAppId, { providerId: setup.provider || providerId, type: appType })
-	return { setup, session, existingApp, unauthorizedApp: !existingApp }
+	const ctx = { setup, session, existingApp }
+	return validate ? validate(ctx) : ctx
 }
 
 function requireSetupContext (code, opts = {}, validate = null) {
-	const {
-		mode,
-		providerId = null,
-		appType = null,
-		route = null,
-		consume = false,
-		missingMessage = 'Access denied: invalid or expired setup code.',
-		unauthorizedMessage = 'Access denied: unauthorized update request.'
-	} = opts
-	const logPrefix = route ? `${route} rejected: ` : ''
-	const check = ctx => {
-		if (!ctx) return null
-		if (ctx.unauthorizedApp) {
-			const detail = unauthorizedMessage.replace(/^Access denied:\s*|\.$/g, '')
-			throw httpError(403, unauthorizedMessage, logPrefix ? { logDetail: `${logPrefix}${detail}` } : undefined)
-		}
-		if (!validate) return ctx
-		try {
-			return validate(ctx)
-		} catch (err) {
-			if (logPrefix && err.status === 403 && !err.logDetail) {
-				err.logDetail = `${logPrefix}${err.message}`
-			}
-			throw err
-		}
-	}
+	const { consume = false, route = null, missingMessage = 'Access denied: invalid or expired setup code.' } = opts
 	const result = code
 		? (consume
-			? db.states.consumeState(code, setup => check(buildSetupContext(setup, { mode, providerId, appType })))
-			: check(buildSetupContext(db.states.getState(code), { mode, providerId, appType })))
+			? db.states.consumeState(code, setup => resolveSetup(setup, opts, validate))
+			: resolveSetup(db.states.getState(code), opts, validate))
 		: null
 	if (!result) {
-		throw httpError(403, missingMessage, logPrefix ? { logDetail: `${logPrefix}invalid or expired setup code` } : undefined)
+		throw httpError(403, missingMessage, route ? { logDetail: `${route} rejected: invalid or expired setup code` } : undefined)
 	}
 	return result
 }

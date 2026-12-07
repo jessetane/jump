@@ -135,17 +135,6 @@ function isAllowedRedirectUri (redirectUri) {
 	})
 }
 
-function enforceSso (fn) {
-	try {
-		fn()
-	} catch (err) {
-		if (err.status === 403) {
-			throw httpError(403, `${err.message}.`, { logDetail: `SSO rejected: ${err.message}` })
-		}
-		throw err
-	}
-}
-
 function getProtectedResourceMetadata (base, pathname = '') {
 	const prefix = '/.well-known/oauth-protected-resource'
 	const suffix = pathname.startsWith(`${prefix}/`) ? pathname.slice(prefix.length) : '/mcp'
@@ -241,7 +230,7 @@ function prepareAuthorize (query) {
 		})
 		linkLogins = db.logins.listByUserId(session.userId)
 		if (setup.provider) {
-			enforceSso(() => assertSsoLink(linkLogins, setup.provider))
+			assertSsoLink(linkLogins, setup.provider)
 		}
 		linkMode = true
 		linkAccount = db.logins.getAccountByUserId(session.userId)
@@ -546,21 +535,19 @@ function completeUpstreamAuth ({ provider, oauthState, exchanged, base }) {
 	const selfLogins = db.logins.listByUserId(session.userId)
 	const existingOwner = db.logins.findUserByAccount(cleanAccount, provider.id)
 	const willMerge = Boolean(existingOwner && existingOwner.id !== session.userId && oauthState.merge)
-	enforceSso(() => {
-		assertSsoLink(selfLogins, provider.id, cleanAccount)
-		if (willMerge) {
-			const combined = [...selfLogins, ...db.logins.listByUserId(existingOwner.id)]
-			for (let i = 0; i < combined.length; i++) {
-				assertSsoLink(combined.filter((_, j) => j !== i), combined[i].provider, combined[i].account)
-			}
+	assertSsoLink(selfLogins, provider.id, cleanAccount)
+	if (willMerge) {
+		const combined = [...selfLogins, ...db.logins.listByUserId(existingOwner.id)]
+		for (let i = 0; i < combined.length; i++) {
+			assertSsoLink(combined.filter((_, j) => j !== i), combined[i].provider, combined[i].account)
 		}
-	})
+	}
 	const allowUnscoped = shouldClaimUnscoped(provider.id, cleanAccount, { verifiedEmail: provider.verifiedEmail })
 	const beforeAppKeys = new Set(common.listUserApps(session.userId).map(appIdentityKey))
 	try {
 		db.transaction(() => {
 			if (oauthState.setupStateId && !db.states.consumeStateById(oauthState.setupStateId)) {
-				throw httpError(403, 'Access denied: invalid or expired setup code.')
+				throw httpError(403, 'Access denied: invalid or expired setup code.', { logDetail: `GET /oauth/callback (${provider.id} auth) rejected: invalid or expired setup code` })
 			}
 			db.logins.upsert({
 				userId: session.userId,
@@ -571,9 +558,6 @@ function completeUpstreamAuth ({ provider, oauthState, exchanged, base }) {
 			})
 		})
 	} catch (err) {
-		if (err.status === 403) {
-			throw httpError(403, err.message, { logDetail: `GET /oauth/callback (${provider.id} auth) rejected: invalid or expired setup code` })
-		}
 		if (err.status === 409) {
 			throw httpError(409, `${err.message}.`, { logDetail: `GET /oauth/callback (${provider.id} auth) conflict: account already registered to another user` })
 		}
@@ -601,7 +585,7 @@ function completeUpstreamAuth ({ provider, oauthState, exchanged, base }) {
 
 function completeUpstreamLogin ({ provider, oauthState, exchanged, base, ua }) {
 	const cleanAccount = String(exchanged.account).trim().toLowerCase()
-	enforceSso(() => assertSsoLogin(provider.id, cleanAccount))
+	assertSsoLogin(provider.id, cleanAccount)
 	const allowUnscoped = shouldClaimUnscoped(provider.id, cleanAccount, { verifiedEmail: provider.verifiedEmail })
 	const user = db.logins.resolveUser(provider.id, cleanAccount, { allowUnscoped })
 	return redirectToVerifyOrComplete(base, {
