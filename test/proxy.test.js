@@ -5,7 +5,7 @@ import http from 'node:http'
 import net from 'node:net'
 import { PassThrough, Readable } from 'node:stream'
 import zlib from 'node:zlib'
-import { VIRTUAL_UPSTREAM_IP, useServer, baseUrl, testDbPath, createTestSession, withUpstream, withDnsTest, withEnv, withMockFetch, mcp, req, db, providers, proxy, netMod, utilMod } from './helpers.js'
+import { VIRTUAL_UPSTREAM_IP, useServer, baseUrl, testDbPath, createTestSession, withUpstream, withDnsTest, withEnv, withMockFetch, mcp, req, db, providers, proxy, upstream, netMod, utilMod } from './helpers.js'
 
 useServer()
 
@@ -37,8 +37,8 @@ test('provider URL allowlists, target resolution, path traversal, and SSRF IP/ho
 	assert.equal(providers.google.normalizeTargetUrl('HTTPS://www.googleapis.com/drive/v3/files'), 'HTTPS://www.googleapis.com/drive/v3/files')
 	assert.equal(providers.google.isAllowedUrl('HTTP://www.googleapis.com/drive/v3/files').allowed, false)
 	assert.equal(netMod.resolveTargetUrl('/v1/items', 'https://api.example.com/base/'), 'https://api.example.com/base/v1/items')
-	await assert.rejects(() => proxy.sendUpstreamHop('ftp://8.8.8.8/file', { method: 'GET', headers: {}, timeoutMs: 1000 }), err => err.status === 400)
-	await assert.rejects(() => proxy.sendUpstreamHop('http://8.8.8.8/file', { method: 'GET', headers: {}, timeoutMs: 1000 }), err => err.status === 400)
+	await assert.rejects(() => upstream.sendUpstreamHop('ftp://8.8.8.8/file', { method: 'GET', headers: {}, timeoutMs: 1000 }), err => err.status === 400)
+	await assert.rejects(() => upstream.sendUpstreamHop('http://8.8.8.8/file', { method: 'GET', headers: {}, timeoutMs: 1000 }), err => err.status === 400)
 	for (const blocked of [
 		'https://user:pass@fcc.gov/api',
 		'http://fcc.gov/api',
@@ -383,14 +383,14 @@ test('upstream redirects validate targets, strip headers/query secrets cross-ori
 })
 
 test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guards, timeouts, and teardown', async () => {
-	await assert.rejects(() => proxy.readResponseBody(Readable.from([Buffer.alloc(500), Buffer.alloc(600)]), 1000), err => err.status === 413)
+	await assert.rejects(() => upstream.readResponseBody(Readable.from([Buffer.alloc(500), Buffer.alloc(600)]), 1000), err => err.status === 413)
 	const gzBr = zlib.brotliCompressSync(zlib.gzipSync(Buffer.from('stacked-ok')))
-	assert.equal((await proxy.readResponseBody(Object.assign(Readable.from([gzBr]), { headers: { 'content-encoding': 'gzip, br' } }), 1000)).toString('utf8'), 'stacked-ok')
-	await assert.rejects(() => proxy.readResponseBody(Object.assign(Readable.from([gzBr]), { headers: { 'content-encoding': 'gzip, bogus' } }), 1000), err => err.status === 502)
+	assert.equal((await upstream.readResponseBody(Object.assign(Readable.from([gzBr]), { headers: { 'content-encoding': 'gzip, br' } }), 1000)).toString('utf8'), 'stacked-ok')
+	await assert.rejects(() => upstream.readResponseBody(Object.assign(Readable.from([gzBr]), { headers: { 'content-encoding': 'gzip, bogus' } }), 1000), err => err.status === 502)
 	const truncGz = zlib.gzipSync(Buffer.from('truncated-gzip-payload')).subarray(0, -8)
-	await assert.rejects(() => proxy.readResponseBody(Object.assign(Readable.from([truncGz]), { headers: { 'content-encoding': 'gzip' } }), 1000), err => err.status === 502)
+	await assert.rejects(() => upstream.readResponseBody(Object.assign(Readable.from([truncGz]), { headers: { 'content-encoding': 'gzip' } }), 1000), err => err.status === 502)
 	const bodilessErr = new PassThrough()
-	proxy.drainSilently(bodilessErr)
+	upstream.drainSilently(bodilessErr)
 	assert.doesNotThrow(() => bodilessErr.destroy(new Error('reset')))
 	let lastAcceptEnc = null
 	let uploadAborted = false
@@ -895,11 +895,11 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 test('aborted streams fail immediately when destroyed before sendUpstreamHop or getRawBody attaches listeners', async () => {
 	const destroyedBody = new PassThrough()
 	destroyedBody.destroy()
-	await assert.rejects(() => proxy.sendUpstreamHop('https://api.example.test/up', { method: 'POST', headers: {}, bodyStream: destroyedBody, timeoutMs: 5000 }), err => err.status === 400 && err.message === 'Client upload aborted')
+	await assert.rejects(() => upstream.sendUpstreamHop('https://api.example.test/up', { method: 'POST', headers: {}, bodyStream: destroyedBody, timeoutMs: 5000 }), err => err.status === 400 && err.message === 'Client upload aborted')
 	const erroredBody = new PassThrough()
 	erroredBody.on('error', () => {})
 	erroredBody.destroy(new Error('socket reset'))
-	await assert.rejects(() => proxy.sendUpstreamHop('https://api.example.test/up', { method: 'POST', headers: {}, bodyStream: erroredBody, timeoutMs: 5000 }), err => err.status === 400 && err.message === 'socket reset')
+	await assert.rejects(() => upstream.sendUpstreamHop('https://api.example.test/up', { method: 'POST', headers: {}, bodyStream: erroredBody, timeoutMs: 5000 }), err => err.status === 400 && err.message === 'socket reset')
 	const destroyedRaw = new PassThrough()
 	destroyedRaw.destroy()
 	await assert.rejects(() => utilMod.getRawBody(destroyedRaw), err => err.status === 400 && err.message === 'Request stream closed prematurely')

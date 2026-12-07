@@ -23,7 +23,8 @@ const { server, bootstrapLocalAdmin } = await import('../server.js')
 const db = await import('../db/index.js')
 const providers = await import('../providers/index.js')
 const api = await import('../api/index.js')
-const proxy = await import('../api/proxy.js')
+const proxy = api.proxy
+const upstream = await import('../upstream.js')
 const mcpMod = await import('../mcp.js')
 const oauthMod = api.oauth
 const policyMod = await import('../policy.js')
@@ -283,6 +284,7 @@ export {
 	providers,
 	api,
 	proxy,
+	upstream,
 	mcpMod,
 	oauthMod,
 	policyMod,
