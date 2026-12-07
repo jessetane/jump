@@ -1,7 +1,8 @@
 import * as db from '../db/index.js'
 import { logOauthRedirect } from '../providers/index.js'
 import { parsePolicy, validatePolicy } from '../policy.js'
-import { getBaseUrl, httpError, requireNonEmptyString } from '../util.js'
+import { getBaseUrl } from '../net.js'
+import { httpError, requireNonEmptyString } from '../util.js'
 
 export {
 	resolveOrigin,

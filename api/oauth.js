@@ -3,7 +3,8 @@ import * as common from './common.js'
 import * as db from '../db/index.js'
 import { getProvider, isOauthProviderAllowed, listOauthProviders, requireOauthProvider, summarizeScopes } from '../providers/index.js'
 import { assertSsoLogin, assertSsoLink, shouldClaimUnscoped } from '../sso.js'
-import { httpError, isPlainObject, isLoopbackHost } from '../util.js'
+import { isLoopbackHost } from '../net.js'
+import { httpError, isPlainObject } from '../util.js'
 
 export {
 	isAllowedRedirectUri,

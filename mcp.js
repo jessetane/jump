@@ -2,7 +2,8 @@ import RpcEngine from 'rpc-engine'
 import * as api from './api/index.js'
 import * as db from './db/index.js'
 import { getProvider, listOauthProviders, parseProviderTool } from './providers/index.js'
-import { APP_NAME, APP_VERSION, assertKeys, getBody, getBaseUrl, httpError, isPlainObject, sendJson } from './util.js'
+import { getBaseUrl } from './net.js'
+import { APP_NAME, APP_VERSION, assertKeys, getBody, httpError, isPlainObject, sendJson } from './util.js'
 
 export {
 	executeTool,

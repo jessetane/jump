@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import * as api from './api/index.js'
 import { isValidProviderId, RESERVED_PROVIDERS } from './providers/index.js'
-import { APP_NAME, assertKeys, escapeHtml, getBody, getBaseUrl, getClientIp, httpError, isJsonMime, parseJsonObject, redirect, requireBoolean, searchParamsToObject, sendHtml, sendJson, sendText } from './util.js'
+import { getBaseUrl, getClientIp } from './net.js'
+import { APP_NAME, assertKeys, escapeHtml, getBody, httpError, isJsonMime, parseJsonObject, redirect, requireBoolean, searchParamsToObject, sendHtml, sendJson, sendText } from './util.js'
 
 export {
 	handleHttp

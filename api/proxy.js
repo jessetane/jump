@@ -9,7 +9,8 @@ import * as common from './common.js'
 import * as db from '../db/index.js'
 import { getProvider } from '../providers/index.js'
 import { evaluateRules, validatePolicy } from '../policy.js'
-import { HOP_BY_HOP_HEADERS, assertKeys, blockedHostError, getRawBody, getUserAgent, httpError, isAllowedUpstreamHost, isAllowedUpstreamProtocol, isJsonMime, lookupUpstreamHost, optionalString, parseMimeType, positiveNumberEnv, requireBoolean, requireNonEmptyString, serializeFormBody, streamAbortError, stripTrailingDot, validateBaseUrl } from '../util.js'
+import { blockedHostError, isAllowedUpstreamHost, isAllowedUpstreamProtocol, lookupUpstreamHost, stripTrailingDot, validateBaseUrl } from '../net.js'
+import { HOP_BY_HOP_HEADERS, assertKeys, getRawBody, getUserAgent, httpError, isJsonMime, optionalString, parseMimeType, positiveNumberEnv, requireBoolean, requireNonEmptyString, serializeFormBody, streamAbortError } from '../util.js'
 
 export {
 	drainSilently,

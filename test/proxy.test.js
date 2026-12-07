@@ -5,7 +5,7 @@ import http from 'node:http'
 import net from 'node:net'
 import { PassThrough, Readable } from 'node:stream'
 import zlib from 'node:zlib'
-import { VIRTUAL_UPSTREAM_IP, useServer, baseUrl, testDbPath, createTestSession, withUpstream, withDnsTest, withEnv, withMockFetch, mcp, req, db, providers, proxy, utilMod } from './helpers.js'
+import { VIRTUAL_UPSTREAM_IP, useServer, baseUrl, testDbPath, createTestSession, withUpstream, withDnsTest, withEnv, withMockFetch, mcp, req, db, providers, proxy, netMod, utilMod } from './helpers.js'
 
 useServer()
 
@@ -25,18 +25,18 @@ test('provider URL allowlists, target resolution, path traversal, and SSRF IP/ho
 	assert.equal(customProv.isAllowedUrl('https://api.custom.dev/v2/tenant-a/..;/tenant-b').allowed, false, 'Matrix-param ..; traversal must not escape baseUrl prefix')
 	assert.equal(customProv.isAllowedUrl('https://api.custom.dev/v2/tenant-a/%2e%2e%3bfoo=1/tenant-b').allowed, false)
 	assert.equal(customProv.isAllowedUrl('https://api.custom.dev/v2/tenant-a\\..\\tenant-b').allowed, false)
-	assert.equal(utilMod.hasPathTraversal('/v1/public/%252e%252e/admin'), true)
-	assert.equal(utilMod.hasPathTraversal('/v1/public%5cadmin'), true)
-	assert.equal(utilMod.hasPathTraversal('/v1/items;v=2'), false)
-	assert.equal(utilMod.hasPathTraversal('/v1/foo..bar/items'), false)
-	assert.equal(utilMod.hasPathTraversal('/storage/v1/b/my-bucket/o/folder%2Ffile.pdf'), false)
-	assert.equal(utilMod.resolveTargetUrl('https:/api.example.com/v1/items'), 'https://api.example.com/v1/items')
-	assert.equal(utilMod.resolveTargetUrl('HTTPS:/api.example.com/v1/items'), 'https://api.example.com/v1/items')
-	assert.equal(utilMod.resolveTargetUrl('HTTPS://www.googleapis.com/drive/v3/files', 'https://www.googleapis.com'), 'HTTPS://www.googleapis.com/drive/v3/files')
-	assert.equal(utilMod.resolveTargetUrl('ftp://evil.com/file', 'https://api.example.com'), 'ftp://evil.com/file')
+	assert.equal(netMod.hasPathTraversal('/v1/public/%252e%252e/admin'), true)
+	assert.equal(netMod.hasPathTraversal('/v1/public%5cadmin'), true)
+	assert.equal(netMod.hasPathTraversal('/v1/items;v=2'), false)
+	assert.equal(netMod.hasPathTraversal('/v1/foo..bar/items'), false)
+	assert.equal(netMod.hasPathTraversal('/storage/v1/b/my-bucket/o/folder%2Ffile.pdf'), false)
+	assert.equal(netMod.resolveTargetUrl('https:/api.example.com/v1/items'), 'https://api.example.com/v1/items')
+	assert.equal(netMod.resolveTargetUrl('HTTPS:/api.example.com/v1/items'), 'https://api.example.com/v1/items')
+	assert.equal(netMod.resolveTargetUrl('HTTPS://www.googleapis.com/drive/v3/files', 'https://www.googleapis.com'), 'HTTPS://www.googleapis.com/drive/v3/files')
+	assert.equal(netMod.resolveTargetUrl('ftp://evil.com/file', 'https://api.example.com'), 'ftp://evil.com/file')
 	assert.equal(providers.google.normalizeTargetUrl('HTTPS://www.googleapis.com/drive/v3/files'), 'HTTPS://www.googleapis.com/drive/v3/files')
 	assert.equal(providers.google.isAllowedUrl('HTTP://www.googleapis.com/drive/v3/files').allowed, false)
-	assert.equal(utilMod.resolveTargetUrl('/v1/items', 'https://api.example.com/base/'), 'https://api.example.com/base/v1/items')
+	assert.equal(netMod.resolveTargetUrl('/v1/items', 'https://api.example.com/base/'), 'https://api.example.com/base/v1/items')
 	await assert.rejects(() => proxy.sendUpstreamHop('ftp://8.8.8.8/file', { method: 'GET', headers: {}, timeoutMs: 1000 }), err => err.status === 400)
 	await assert.rejects(() => proxy.sendUpstreamHop('http://8.8.8.8/file', { method: 'GET', headers: {}, timeoutMs: 1000 }), err => err.status === 400)
 	for (const blocked of [
@@ -61,10 +61,10 @@ test('provider URL allowlists, target resolution, path traversal, and SSRF IP/ho
 		'https://[64:ff9b::a9fe:a9fe]',
 		'https://[2002:a9fe:a9fe::]'
 	]) {
-		assert.equal(utilMod.validateBaseUrl(blocked), null, `Must block unsafe baseUrl: ${blocked}`)
+		assert.equal(netMod.validateBaseUrl(blocked), null, `Must block unsafe baseUrl: ${blocked}`)
 	}
 	for (const allowed of ['https://fcc.gov/api/v1/', 'https://1.1.1.1', 'https://100.128.0.1', 'https://[2606:4700:4700::1111]']) {
-		assert.ok(utilMod.validateBaseUrl(allowed), `Must allow public baseUrl: ${allowed}`)
+		assert.ok(netMod.validateBaseUrl(allowed), `Must allow public baseUrl: ${allowed}`)
 	}
 })
 

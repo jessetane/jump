@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { useServer, baseUrl, createTestSession, withEnv, mcp, req, db, api, mcpMod, utilMod, server } from './helpers.js'
+import { useServer, baseUrl, createTestSession, withEnv, mcp, req, db, api, mcpMod, netMod, utilMod, server } from './helpers.js'
 import { getProvider, parseProviderTool } from '../providers/index.js'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -369,15 +369,15 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 })
 
 test('getBaseUrl / getClientIp fail-closed proxy trust, OAuth rate limiting, and graceful SIGTERM shutdown', async () => {
-	assert.equal(utilMod.getBaseUrl({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-host': 'jump.acme.com:443', 'x-forwarded-proto': 'https' } }), 'https://jump.acme.com')
-	assert.equal(utilMod.getBaseUrl({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-host': 'evil.com"><script>' } }), 'http://localhost:8080')
-	assert.equal(utilMod.getBaseUrl({ socket: { remoteAddress: '203.0.113.5' }, headers: { host: '127.0.0.1:8080', 'x-forwarded-host': 'evil.com', 'x-forwarded-proto': 'https' } }), 'http://127.0.0.1:8080')
-	assert.equal(utilMod.getBaseUrl({ socket: {}, headers: { host: '127.0.0.1:8080', 'x-forwarded-host': 'evil.com' } }), 'http://127.0.0.1:8080')
-	assert.equal(utilMod.getClientIp({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-for': '203.0.113.9, 198.51.100.7' } }), '198.51.100.7')
-	assert.equal(utilMod.getClientIp({ socket: {}, headers: { 'x-forwarded-for': '198.51.100.7' } }), null)
-	assert.throws(() => utilMod.parseAppUrl('https://pinned.acme.com/sub'), /Invalid APP_URL/)
-	await withEnv({ APP_URL: utilMod.parseAppUrl('https://pinned.acme.com:443///') }, () => {
-		assert.equal(utilMod.getBaseUrl({ headers: { host: 'evil.com' } }), 'https://pinned.acme.com')
+	assert.equal(netMod.getBaseUrl({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-host': 'jump.acme.com:443', 'x-forwarded-proto': 'https' } }), 'https://jump.acme.com')
+	assert.equal(netMod.getBaseUrl({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-host': 'evil.com"><script>' } }), 'http://localhost:8080')
+	assert.equal(netMod.getBaseUrl({ socket: { remoteAddress: '203.0.113.5' }, headers: { host: '127.0.0.1:8080', 'x-forwarded-host': 'evil.com', 'x-forwarded-proto': 'https' } }), 'http://127.0.0.1:8080')
+	assert.equal(netMod.getBaseUrl({ socket: {}, headers: { host: '127.0.0.1:8080', 'x-forwarded-host': 'evil.com' } }), 'http://127.0.0.1:8080')
+	assert.equal(netMod.getClientIp({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-for': '203.0.113.9, 198.51.100.7' } }), '198.51.100.7')
+	assert.equal(netMod.getClientIp({ socket: {}, headers: { 'x-forwarded-for': '198.51.100.7' } }), null)
+	assert.throws(() => netMod.parseAppUrl('https://pinned.acme.com/sub'), /Invalid APP_URL/)
+	await withEnv({ APP_URL: netMod.parseAppUrl('https://pinned.acme.com:443///') }, () => {
+		assert.equal(netMod.getBaseUrl({ headers: { host: 'evil.com' } }), 'https://pinned.acme.com')
 	})
 	await withEnv({ OAUTH_RATE_LIMIT: '2' }, async () => {
 		for (let i = 0; i < 2; i++) assert.equal((await req('GET', '/oauth/authorize', { headers: { 'x-forwarded-for': '198.51.100.88' } })).status, 200)

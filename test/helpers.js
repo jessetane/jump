@@ -28,6 +28,7 @@ const mcpMod = await import('../mcp.js')
 const oauthMod = api.oauth
 const policyMod = await import('../policy.js')
 const ssoMod = await import('../sso.js')
+const netMod = await import('../net.js')
 const utilMod = await import('../util.js')
 const cryptoMod = await import('../crypto.js')
 
@@ -286,6 +287,7 @@ export {
 	oauthMod,
 	policyMod,
 	ssoMod,
+	netMod,
 	utilMod,
 	cryptoMod
 }

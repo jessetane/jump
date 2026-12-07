@@ -1,5 +1,6 @@
 import * as db from '../db/index.js'
-import { validateBaseUrl, hasUrlScheme, resolveTargetUrl, hasPathTraversal, positiveNumberEnv, getUserAgent, httpError } from '../util.js'
+import { validateBaseUrl, hasUrlScheme, resolveTargetUrl, hasPathTraversal } from '../net.js'
+import { positiveNumberEnv, getUserAgent, httpError } from '../util.js'
 import { dedupeImpliedScopes } from '../public/oauth-scopes.js'
 import googleConfig from './google.js'
 import githubConfig from './github.js'

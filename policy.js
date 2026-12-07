@@ -1,4 +1,5 @@
-import { hasUrlScheme, resolveTargetUrl, hasPathTraversal, parseMimeType, isJsonMime, serializeFormBody, isPlainObject } from './util.js'
+import { hasUrlScheme, resolveTargetUrl, hasPathTraversal } from './net.js'
+import { parseMimeType, isJsonMime, serializeFormBody, isPlainObject } from './util.js'
 
 export {
 	evaluatePolicy,

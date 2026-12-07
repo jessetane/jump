@@ -5,7 +5,8 @@ import { handleMcp } from './mcp.js'
 import { listOauthProviders, parseOauthProviders } from './providers/index.js'
 import * as db from './db/index.js'
 import { parseSsoDomains } from './sso.js'
-import { APP_NAME, escapeHtml, getBaseUrl, getClientIp, getUserAgent, httpError, positiveNumberEnv, searchParamsToObject, sendJson, sendHtml } from './util.js'
+import { getBaseUrl, getClientIp, parseAppUrl } from './net.js'
+import { APP_NAME, escapeHtml, getUserAgent, httpError, positiveNumberEnv, searchParamsToObject, sendJson, sendHtml } from './util.js'
 
 export { server, bootstrapLocalAdmin }
 
@@ -154,6 +155,7 @@ const server = http.createServer(async (req, res) => {
 const upstreamTimeoutMs = positiveNumberEnv('UPSTREAM_TIMEOUT_MS', 60000)
 positiveNumberEnv('OAUTH_TIMEOUT_MS', 30000)
 positiveNumberEnv('MAX_FILE_SIZE_MB', 10)
+parseAppUrl(process.env.APP_URL)
 parseOauthRateLimit()
 parseSsoDomains()
 parseOauthProviders()

@@ -3,7 +3,8 @@ import * as db from '../db/index.js'
 import { RESERVED_PROVIDERS, isValidProviderId, getProvider, isOauthProviderAllowed, requireOauthProvider, parseGrantedServices, normalizeServiceSelections } from '../providers/index.js'
 import { resolveShareProvider } from '../sso.js'
 import { parsePolicy } from '../policy.js'
-import { HOP_BY_HOP_HEADERS, assertKeys, httpError, isPlainObject, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString, validateBaseUrl } from '../util.js'
+import { validateBaseUrl } from '../net.js'
+import { HOP_BY_HOP_HEADERS, assertKeys, httpError, isPlainObject, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
 	list,
