@@ -610,9 +610,9 @@ async function resolveUpstreamCredentials (session, provider, targetLink, upstre
 }
 
 async function runProxyCall ({ auth, providerName, url, method, app, headers, extraStrip = null }, fn) {
-	const session = db.sessions.resolve(auth)
-	if (!session) {
-		throw httpError(401, 'Authentication required')
+	const session = common.requireSession(auth)
+	if (!providerName) {
+		throw httpError(400, 'provider is required')
 	}
 	if (!url) {
 		throw httpError(400, 'URL is required')
@@ -657,7 +657,7 @@ async function runProxyCall ({ auth, providerName, url, method, app, headers, ex
 
 async function request (opts = {}, auth) {
 	assertKeys(opts, PROXY_REQUEST_KEYS)
-	const { provider: providerName = 'google', url, method = 'GET', body, headers, app } = opts
+	const { provider: providerName, url, method = 'GET', body, headers, app } = opts
 	return runProxyCall({ auth, providerName, url, method, app, headers }, async ({ session, provider, normalizedMethod, baseHeaders, timeoutMs, ctx, logState, recordLog }) => {
 		ctx.checkTargetPolicy(ctx.resolvedUrl, normalizedMethod, body, ctx.contentType)
 		logState.allowed = true
@@ -685,7 +685,7 @@ async function request (opts = {}, auth) {
 }
 
 async function stream (opts = {}, auth, req, res) {
-	const { provider: providerName = 'google', url, app } = opts
+	const { provider: providerName, url, app } = opts
 	return runProxyCall({ auth, providerName, url, method: req.method, app, headers: req.headers, extraStrip: STREAM_EXTRA_STRIPPED_HEADERS }, async ({ session, provider, normalizedMethod, baseHeaders, timeoutMs, ctx, logState, recordLog }) => {
 		const allowsBody = reqMethodAllowsBody(normalizedMethod)
 		let bufferedBody = undefined

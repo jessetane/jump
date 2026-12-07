@@ -202,15 +202,6 @@ function normalizeCredentials (raw) {
 	}
 }
 
-function buildStaticCredentials ({ credentials, auth: normalizedAuthArg, baseUrl, providerDef }) {
-	const credentialsObj = normalizedAuthArg !== undefined ? normalizedAuthArg : normalizeCredentials(credentials)
-	const rawBase = baseUrl !== undefined ? baseUrl : (providerDef?.baseUrl || null)
-	return {
-		credentials: credentialsObj,
-		baseUrl: requireValidBaseUrl(rawBase)
-	}
-}
-
 function saveAppConnection ({ session, existingApp, createData, updateData, shouldLink }) {
 	if (existingApp) {
 		return db.apps.update(existingApp.id, updateData)
@@ -226,14 +217,12 @@ function requireShareTarget (token, opts = {}, allowedKeys = ['appId', 'account'
 	const session = common.requireAdmin(token)
 	assertKeys(opts, allowedKeys)
 	const { appId, account, provider = null } = opts
-	if (!appId) {
-		throw httpError(400, 'appId is required')
-	}
+	const cleanAppId = requireNonEmptyString(appId, 'appId')
 	const { account: cleanAccount, provider: cleanProvider } = parseAccountSpec(account, provider)
 	if (!cleanAccount) {
 		throw httpError(400, 'Valid recipient account identifier is required')
 	}
-	const targetApp = common.requireApp(session.userId, appId, { allowShare: false })
+	const targetApp = common.requireApp(session.userId, cleanAppId, { allowShare: false })
 	return { session, targetApp, cleanAccount, cleanProvider }
 }
 
@@ -361,11 +350,7 @@ function connect (token, opts = {}, appUrl) {
 		throw httpError(400, 'provider is required for static apps')
 	}
 	const providerDef = getProvider(provider)
-	const { credentials: creds, baseUrl: resolvedBaseUrl } = buildStaticCredentials({
-		auth: normalizedAuth,
-		baseUrl,
-		providerDef
-	})
+	const resolvedBaseUrl = requireValidBaseUrl(baseUrl !== undefined ? baseUrl : providerDef?.baseUrl)
 	const app = saveAppConnection({
 		session,
 		existingApp: null,
@@ -376,7 +361,7 @@ function connect (token, opts = {}, appUrl) {
 			type: 'static',
 			name: cleanName || providerDef.name,
 			baseUrl: resolvedBaseUrl,
-			credentials: creds,
+			credentials: normalizedAuth,
 			policy: appPolicy
 		}
 	})
@@ -457,9 +442,6 @@ function share (token, opts = {}) {
 		requireOauthProvider(effectiveProvider, 'auth')
 	}
 	const recipient = db.logins.findUserByAccount(cleanAccount, effectiveProvider)
-	if (recipient && recipient.id === session.userId) {
-		throw httpError(400, 'Cannot share an app with yourself')
-	}
 	if (!recipient && !effectiveProvider && !cleanAccount.includes('@')) {
 		throw httpError(400, `Provider is required when sharing with bare account handle "${cleanAccount}" (e.g. provider: "github" or "github:${cleanAccount}")`)
 	}
@@ -571,18 +553,18 @@ function getStaticConnectInit (code = '') {
 
 function validateStaticSubmission (body, setup, existingApp) {
 	const shouldLink = resolveConnectLink(body.link, setup, existingApp)
+	const submittedProvider = optionalString(body.provider, 'provider')
 	let provider
 	if (existingApp) {
-		if (body.provider !== undefined && body.provider !== null && String(body.provider).trim()) {
-			const submitted = requireValidProviderId(body.provider)
-			if (submitted !== existingApp.provider) {
+		if (submittedProvider) {
+			const normalizedProvider = requireValidProviderId(submittedProvider)
+			if (normalizedProvider !== existingApp.provider) {
 				throw httpError(400, `Provider cannot be changed on an existing app (expected "${existingApp.provider}")`)
 			}
 		}
 		provider = existingApp.provider
 	} else {
-		const rawProvider = body.provider !== undefined && body.provider !== null ? body.provider : setup.provider
-		provider = requireValidProviderId(rawProvider)
+		provider = requireValidProviderId(submittedProvider ?? setup.provider)
 	}
 	const providerDef = getProvider(provider)
 	const cleanName = body.name !== undefined ? optionalString(body.name, 'name') : undefined
@@ -590,11 +572,8 @@ function validateStaticSubmission (body, setup, existingApp) {
 	const rawBaseUrl = cleanBaseUrl !== undefined
 		? (cleanBaseUrl || providerDef?.baseUrl || null)
 		: (existingApp?.baseUrl || setup.baseUrl || providerDef?.baseUrl || null)
-	const { credentials, baseUrl } = buildStaticCredentials({
-		credentials: body.credentials,
-		baseUrl: rawBaseUrl,
-		providerDef
-	})
+	const credentials = normalizeCredentials(body.credentials)
+	const baseUrl = requireValidBaseUrl(rawBaseUrl)
 	return { providerDef, cleanName, credentials, baseUrl, link: shouldLink }
 }
 
@@ -728,8 +707,7 @@ function submitProviderConsent ({ providerName, code = null, reauthAppId: submit
 	})
 	const reauthAppId = setup.reauthAppId || null
 	const shouldLink = resolveConnectLink(rawLink, setup, existingApp)
-	const rawAppName = rawName !== undefined ? rawName : (setup.name || '')
-	const name = rawAppName ? String(rawAppName).trim() : null
+	const name = rawName !== undefined ? optionalString(rawName, 'name') : (setup.name || null)
 	const loginHint = existingApp?.account || null
 	const normalizedServices = provider.services ? normalizeServiceSelections(provider.services, servicesList) : null
 	return common.beginOauthRedirect({

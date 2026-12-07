@@ -271,7 +271,7 @@ function escapeHtml (str) {
 		.replace(/"/g, '&quot;')
 }
 
-function parseJsonObject (rawBody, { allowedKeys = null, objectError = 'JSON body must be an object' } = {}) {
+function parseJsonObject (rawBody, { objectError = 'JSON body must be an object' } = {}) {
 	if (!rawBody || !rawBody.trim()) return {}
 	let parsed
 	try {
@@ -281,9 +281,6 @@ function parseJsonObject (rawBody, { allowedKeys = null, objectError = 'JSON bod
 	}
 	if (!isPlainObject(parsed)) {
 		throw httpError(400, objectError)
-	}
-	if (allowedKeys) {
-		assertKeys(parsed, allowedKeys)
 	}
 	return parsed
 }
