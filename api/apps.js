@@ -640,7 +640,7 @@ function submitStaticConnect (body = {}) {
 	}
 }
 
-function getProviderConnectInit ({ providerName = 'google', query = {}, servicesValues = null, base }) {
+function getProviderConnectInit ({ providerName = 'google', query = {}, services = null, base }) {
 	const provider = getProvider(providerName)
 	if (!isOauthProviderAllowed(provider, 'app')) {
 		throw httpError(404, 'not found')
@@ -662,7 +662,7 @@ function getProviderConnectInit ({ providerName = 'google', query = {}, services
 		resolvedParams.name = setup.name
 	}
 	if (query.services !== undefined) {
-		const rawList = Array.isArray(servicesValues) ? servicesValues : [query.services]
+		const rawList = Array.isArray(services) ? services : [query.services]
 		const entries = rawList.flatMap(v => String(v).split(','))
 		resolvedParams.services = normalizeServiceSelections(provider.services, entries).join(',')
 	} else if (Array.isArray(setup.services)) {

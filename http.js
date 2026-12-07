@@ -236,27 +236,22 @@ function renderCardPage (title, subtitle, bodyHtml) {
 </html>`
 }
 
-function warnSendText (res, message, status = 403, logDetail = message) {
-	console.warn(`[oauth] ${logDetail}`)
-	sendText(res, message, status)
-}
-
-function checkFormOrigin (req, res) {
+function checkFormOrigin (req) {
 	const origin = req.headers.origin
-	if (!origin) return true
+	if (!origin) return
 	if (origin === 'null' || origin.toLowerCase() !== getBaseUrl(req).toLowerCase()) {
-		warnSendText(res, 'Forbidden: cross-origin form submission.', 403, `${req.method} ${req.url?.split('?')[0] || ''} rejected: cross-origin form submission`)
-		return false
+		const path = req.url?.split('?')[0] || ''
+		throw httpError(403, 'Forbidden: cross-origin form submission.', {
+			logDetail: `${req.method} ${path} rejected: cross-origin form submission`
+		})
 	}
-	return true
 }
 
-async function readFormParams (req, res) {
+async function readFormParams (req) {
 	if (req.method !== 'POST') {
-		sendText(res, 'Method Not Allowed', 405)
-		return null
+		throw httpError(405, 'Method Not Allowed')
 	}
-	if (!checkFormOrigin(req, res)) return null
+	checkFormOrigin(req)
 	return new URLSearchParams(await getBody(req))
 }
 
@@ -266,18 +261,13 @@ function handleBrowserError (res, err) {
 		sendJson(res, { error: err.code, error_description: err.message }, err.status)
 		return
 	}
-	if (err.logDetail) {
-		warnSendText(res, err.message, err.status, err.logDetail)
-		return
-	}
+	if (err.logDetail) console.warn(`[oauth] ${err.logDetail}`)
 	sendText(res, err.message, err.status)
 }
 
 function handleOauthJsonError (res, err, logWarn = false) {
 	if (!err.status || err.status >= 500) throw err
-	if (logWarn && err.logDetail) {
-		console.warn(`[oauth] ${err.logDetail}`)
-	}
+	if (logWarn && err.logDetail) console.warn(`[oauth] ${err.logDetail}`)
 	sendJson(res, { error: err.code || 'invalid_request', error_description: err.message }, err.status)
 }
 
@@ -318,28 +308,48 @@ function renderVerifyPage (res, { code, displayAccount, actionVerb, apps }) {
 	))
 }
 
-function formatConnectCopy ({ updated, providerName, subject, linked, sessionName, html = false, staticMode = false }) {
-	const wrapSubject = html ? `<strong>${escapeHtml(subject)}</strong>` : subject
-	const wrapSession = html ? `<strong>${escapeHtml(sessionName)}</strong>` : `"${sessionName}"`
+function renderConnectResult (res, { updated, providerName, account, linked, sessionName }) {
 	if (updated) {
-		return {
-			title: `${providerName} Updated`,
-			subtitle: `${staticMode ? wrapSubject : (html ? escapeHtml(providerName) : providerName)} credentials updated`,
-			detail: staticMode ? 'Linked sessions will use the updated credentials automatically.' : 'Linked sessions will resume automatically.'
-		}
+		sendHtml(res, renderCardPage(
+			`${providerName} Updated`,
+			`${escapeHtml(providerName)} credentials updated`,
+			'<p class="subtitle">Linked sessions will resume automatically.</p>'
+		))
+		return
 	}
-	return {
-		title: `${providerName} Connected`,
-		subtitle: `Connected ${wrapSubject}`,
-		detail: linked
-			? `Linked to ${wrapSession}. You can close this window and return to your agent.`
-			: 'Saved without linking to your current session. You can close this window and return to your agent.'
-	}
+	const detail = linked
+		? `Linked to <strong>${escapeHtml(sessionName)}</strong>. You can close this window and return to your agent.`
+		: 'Saved without linking to your current session. You can close this window and return to your agent.'
+	sendHtml(res, renderCardPage(
+		`${providerName} Connected`,
+		`Connected <strong>${escapeHtml(account)}</strong>`,
+		`<p class="subtitle">${detail}</p>`
+	))
 }
 
-function renderConnectResult (res, { updated, providerName, account, linked, sessionName }) {
-	const copy = formatConnectCopy({ updated, providerName, subject: account, linked, sessionName, html: true })
-	sendHtml(res, renderCardPage(copy.title, copy.subtitle, `<p class="subtitle">${copy.detail}</p>`))
+function formatStaticConnectResult (result) {
+	const { updated, providerName, appName, linked, sessionName } = result
+	const copy = updated
+		? {
+			title: `${providerName} Updated`,
+			subtitle: `${appName} credentials updated`,
+			detail: 'Linked sessions will use the updated credentials automatically.'
+		}
+		: {
+			title: `${providerName} Connected`,
+			subtitle: `Connected ${appName}`,
+			detail: linked
+				? `Linked to "${sessionName}". You can close this window and return to your agent.`
+				: 'Saved without linking to your current session. You can close this window and return to your agent.'
+		}
+	return {
+		connected: result.connected,
+		updated,
+		...(linked !== undefined && { linked }),
+		appId: result.appId,
+		provider: result.provider,
+		...copy
+	}
 }
 
 async function handleRegister (req, res) {
@@ -347,96 +357,67 @@ async function handleRegister (req, res) {
 		sendJson(res, { error: 'method_not_allowed' }, 405)
 		return
 	}
+	let body
 	try {
-		let body
-		try {
-			body = await parseJsonBody(req)
-		} catch (err) {
-			if (err.status !== 400) throw err
-			throw httpError(400, err.message, { code: 'invalid_client_metadata' })
-		}
-		sendJson(res, api.oauth.registerClient(body), 201)
+		body = await parseJsonBody(req)
 	} catch (err) {
-		handleOauthJsonError(res, err)
+		if (err.status !== 400) throw err
+		throw httpError(400, err.message, { code: 'invalid_client_metadata' })
 	}
+	sendJson(res, api.oauth.registerClient(body), 201)
 }
 
-async function handleAuthorize (req, res, query) {
-	try {
-		const initData = api.oauth.prepareAuthorize(query)
-		sendInitHtml(res, AUTHORIZE_HTML, initData)
-	} catch (err) {
-		handleBrowserError(res, err)
-	}
+function handleAuthorize (req, res, query) {
+	sendInitHtml(res, AUTHORIZE_HTML, api.oauth.prepareAuthorize(query))
 }
 
 async function handleAuthorizeConsent (req, res) {
-	const params = await readFormParams(req, res)
-	if (!params) return
-	try {
-		const result = api.oauth.submitAuthorizeConsent(searchParamsToObject(params), {
-			base: getBaseUrl(req),
-			ip: getClientIp(req),
-			ua: req.headers['user-agent'] || null
-		})
-		sendLoginResult(res, result)
-	} catch (err) {
-		handleBrowserError(res, err)
-	}
+	const params = await readFormParams(req)
+	sendLoginResult(res, api.oauth.submitAuthorizeConsent(searchParamsToObject(params), {
+		base: getBaseUrl(req),
+		ip: getClientIp(req),
+		ua: req.headers['user-agent'] || null
+	}))
 }
 
 async function handleVerify (req, res, query) {
 	if (req.method === 'GET') {
-		try {
-			renderVerifyPage(res, api.oauth.getVerifyContext(query.code))
-		} catch (err) {
-			handleBrowserError(res, err)
-		}
+		renderVerifyPage(res, api.oauth.getVerifyContext(query.code))
 		return
 	}
-	const params = await readFormParams(req, res)
-	if (!params) return
-	try {
-		const result = api.oauth.submitVerify({
-			code: params.get('code') || query.code,
-			appIds: params.getAll('app_id'),
-			ip: getClientIp(req),
-			ua: req.headers['user-agent'] || null
-		})
-		sendLoginResult(res, result)
-	} catch (err) {
-		handleBrowserError(res, err)
-	}
+	const params = await readFormParams(req)
+	sendLoginResult(res, api.oauth.submitVerify({
+		code: params.get('code') || query.code,
+		appIds: params.getAll('app_id'),
+		ip: getClientIp(req),
+		ua: req.headers['user-agent'] || null
+	}))
 }
 
 async function handleCallback (req, res, query) {
 	const base = getBaseUrl(req)
-	try {
-		const { provider, oauthState, exchanged } = await api.oauth.exchangeUpstreamCallback({
-			code: query.code,
-			error: query.error,
-			errorDescription: query.error_description,
-			state: query.state,
-			base
-		})
-		if (oauthState.mode === 'auth') {
-			sendLoginResult(res, api.oauth.completeUpstreamAuth({ provider, oauthState, exchanged, base }))
-			return
-		}
-		if (oauthState.mode === 'login') {
-			sendLoginResult(res, api.oauth.completeUpstreamLogin({
-				provider,
-				oauthState,
-				exchanged,
-				base,
-				ua: req.headers['user-agent'] || null
-			}))
-			return
-		}
-		renderConnectResult(res, api.apps.completeConnect({ provider, oauthState, exchanged }))
-	} catch (err) {
-		handleBrowserError(res, err)
+	const { provider, oauthState, exchanged } = await api.oauth.exchangeUpstreamCallback({
+		code: query.code,
+		error: query.error,
+		errorDescription: query.error_description,
+		state: query.state,
+		base
+	})
+	if (oauthState.mode === 'auth') {
+		sendLoginResult(res, api.oauth.completeUpstreamAuth({ provider, oauthState, exchanged, base }))
+		return
 	}
+	if (oauthState.mode === 'login') {
+		sendLoginResult(res, api.oauth.completeUpstreamLogin({
+			provider,
+			oauthState,
+			exchanged,
+			base,
+			ua: req.headers['user-agent'] || null
+		}))
+		return
+	}
+	renderConnectResult(res, api.apps.completeConnect({ provider, oauthState, exchanged }))
 }
 
 async function handleToken (req, res) {
@@ -444,16 +425,12 @@ async function handleToken (req, res) {
 		sendText(res, 'Method Not Allowed', 405)
 		return
 	}
-	try {
-		const params = await parseOauthBody(req)
-		const tokenData = api.oauth.exchangeToken(params, {
-			ip: getClientIp(req),
-			ua: req.headers['user-agent'] || null
-		})
-		sendJson(res, tokenData, 200, { 'cache-control': 'no-store', pragma: 'no-cache' })
-	} catch (err) {
-		handleOauthJsonError(res, err, true)
-	}
+	const params = await parseOauthBody(req)
+	const tokenData = api.oauth.exchangeToken(params, {
+		ip: getClientIp(req),
+		ua: req.headers['user-agent'] || null
+	})
+	sendJson(res, tokenData, 200, { 'cache-control': 'no-store', pragma: 'no-cache' })
 }
 
 async function handleRevoke (req, res) {
@@ -461,99 +438,68 @@ async function handleRevoke (req, res) {
 		sendJson(res, { error: 'method_not_allowed' }, 405)
 		return
 	}
-	try {
-		const params = await parseOauthBody(req)
-		sendJson(res, api.oauth.revokeToken(params))
-	} catch (err) {
-		handleOauthJsonError(res, err)
-	}
+	sendJson(res, api.oauth.revokeToken(await parseOauthBody(req)))
 }
 
 async function handleStaticConnect (req, res, query) {
 	if (req.method === 'GET') {
-		try {
-			sendInitHtml(res, STATIC_CONNECT_HTML, api.apps.getStaticConnectInit(query.code || ''))
-		} catch (err) {
-			handleBrowserError(res, err)
-		}
+		sendInitHtml(res, STATIC_CONNECT_HTML, api.apps.getStaticConnectInit(query.code || ''))
 		return
 	}
 	if (req.method !== 'POST') {
-		sendText(res, 'Method Not Allowed', 405)
-		return
+		throw httpError(405, 'Method Not Allowed')
 	}
-	if (!checkFormOrigin(req, res)) return
+	checkFormOrigin(req)
 	res.setHeader('cache-control', 'no-store')
 	try {
 		if (!isJsonMime(req.headers['content-type'])) {
 			throw httpError(415, 'Content-Type must be application/json')
 		}
 		const result = api.apps.submitStaticConnect(await parseJsonBody(req))
-		const copy = formatConnectCopy({
-			updated: result.updated,
-			providerName: result.providerName,
-			subject: result.appName,
-			linked: result.linked,
-			sessionName: result.sessionName,
-			staticMode: true
-		})
-		sendJson(res, {
-			connected: result.connected,
-			updated: result.updated,
-			...(result.linked !== undefined && { linked: result.linked }),
-			appId: result.appId,
-			provider: result.provider,
-			...copy
-		})
+		sendJson(res, formatStaticConnectResult(result))
 	} catch (err) {
 		if (!err.status || err.status >= 500) throw err
 		sendJson(res, { error: err.message }, err.status)
 	}
 }
 
-async function handleProviderConnect (req, res, query, providerName, url) {
-	try {
-		const initData = api.apps.getProviderConnectInit({
-			providerName,
-			query,
-			servicesValues: url?.searchParams ? url.searchParams.getAll('services') : null,
-			base: getBaseUrl(req)
-		})
-		sendInitHtml(res, CONNECT_HTML, initData)
-	} catch (err) {
-		handleBrowserError(res, err)
-	}
+function handleProviderConnect (req, res, query, providerName, url) {
+	const initData = api.apps.getProviderConnectInit({
+		providerName,
+		query,
+		services: url?.searchParams ? url.searchParams.getAll('services') : null,
+		base: getBaseUrl(req)
+	})
+	sendInitHtml(res, CONNECT_HTML, initData)
 }
 
 async function handleProviderConsent (req, res, providerName) {
-	const params = await readFormParams(req, res)
-	if (!params) return
-	try {
-		const authUrl = api.apps.submitProviderConsent({
-			providerName,
-			code: params.get('code') || null,
-			reauthAppId: params.get('reauth_app_id') || null,
-			name: params.has('app_name') ? params.get('app_name') : (params.has('name') ? params.get('name') : undefined),
-			services: params.getAll('services'),
-			link: params.has('link') ? params.getAll('link').at(-1) : undefined,
-			base: getBaseUrl(req),
-			ip: getClientIp(req)
-		})
-		redirect(res, authUrl)
-	} catch (err) {
-		handleBrowserError(res, err)
-	}
+	const params = await readFormParams(req)
+	const authUrl = api.apps.submitProviderConsent({
+		providerName,
+		code: params.get('code') || null,
+		reauthAppId: params.get('reauth_app_id') || null,
+		name: params.has('app_name') ? params.get('app_name') : (params.has('name') ? params.get('name') : undefined),
+		services: params.getAll('services'),
+		link: params.has('link') ? params.getAll('link').at(-1) : undefined,
+		base: getBaseUrl(req),
+		ip: getClientIp(req)
+	})
+	redirect(res, authUrl)
 }
 
-const exactRoutes = Object.assign(Object.create(null), {
+const oauthRoutes = Object.assign(Object.create(null), {
+	'/oauth/register': { handler: handleRegister, logWarn: false },
+	'/oauth/token': { handler: handleToken, logWarn: true },
+	'/oauth/revoke': { handler: handleRevoke, logWarn: false }
+})
+
+const browserRoutes = Object.assign(Object.create(null), {
 	'/apps/connect': (req, res, { query }) => handleStaticConnect(req, res, query),
-	'/oauth/register': (req, res) => handleRegister(req, res),
 	'/oauth/authorize': (req, res, { query }) => handleAuthorize(req, res, query),
 	'/oauth/authorize/consent': (req, res) => handleAuthorizeConsent(req, res),
 	'/oauth/verify': (req, res, { query }) => handleVerify(req, res, query),
-	'/oauth/callback': (req, res, { query }) => handleCallback(req, res, query),
-	'/oauth/token': (req, res) => handleToken(req, res),
-	'/oauth/revoke': (req, res) => handleRevoke(req, res)
+	'/oauth/callback': (req, res, { query }) => handleCallback(req, res, query)
 })
 
 async function handleHttp (req, res, { pathname, rawPathname, url, query, token }) {
@@ -574,23 +520,37 @@ async function handleHttp (req, res, { pathname, rawPathname, url, query, token 
 		sendJson(res, api.oauth.getAuthServerMetadata(getBaseUrl(req)))
 		return
 	}
-	const handler = exactRoutes[pathname]
-	if (handler) {
-		await handler(req, res, { query })
+	const oauthRoute = oauthRoutes[pathname]
+	if (oauthRoute) {
+		try {
+			await oauthRoute.handler(req, res)
+		} catch (err) {
+			handleOauthJsonError(res, err, oauthRoute.logWarn)
+		}
 		return
 	}
-	const providerMatch = pathname.match(/^\/providers\/([^/]+)\/(connect|consent)$/i)
-	if (providerMatch && isValidProviderId(providerMatch[1].toLowerCase())) {
-		const [, providerName, action] = providerMatch
-		const id = providerName.toLowerCase()
-		if (action === 'connect') {
-			await handleProviderConnect(req, res, query, id, url)
+	try {
+		const browserHandler = browserRoutes[pathname]
+		if (browserHandler) {
+			await browserHandler(req, res, { query })
 			return
 		}
-		if (action === 'consent') {
-			await handleProviderConsent(req, res, id)
-			return
+		const providerMatch = pathname.match(/^\/providers\/([^/]+)\/(connect|consent)$/i)
+		if (providerMatch && isValidProviderId(providerMatch[1].toLowerCase())) {
+			const [, providerName, action] = providerMatch
+			const id = providerName.toLowerCase()
+			if (action === 'connect') {
+				handleProviderConnect(req, res, query, id, url)
+				return
+			}
+			if (action === 'consent') {
+				await handleProviderConsent(req, res, id)
+				return
+			}
 		}
+	} catch (err) {
+		handleBrowserError(res, err)
+		return
 	}
 	throw httpError(404, 'not found')
 }
