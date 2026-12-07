@@ -14,6 +14,7 @@ export {
 	isOauthProviderAllowed,
 	listOauthProviders,
 	requireOauthProvider,
+	logOauthRedirect,
 	parseGrantedServices,
 	summarizeScopes,
 	normalizeServiceSelections,
@@ -605,4 +606,21 @@ function requireOauthProvider (rawName, role = 'auth') {
 		throw httpError(400, `Invalid or unsupported OAuth provider: ${rawName}`)
 	}
 	return provider
+}
+
+function logOauthRedirect (provider, flow, authUrl, { callbackUrl, reauthAppId = null, services = null, loginHint = null } = {}) {
+	const parsed = new URL(authUrl)
+	const rawScope = parsed.searchParams.get('scope') || ''
+	const scopeCount = rawScope ? rawScope.split(/\s+/).filter(Boolean).length : 0
+	const parts = [
+		`provider=${provider.id}`,
+		`flow=${flow}`,
+		...(flow === 'connect' ? [`reauth=${reauthAppId || false}`] : []),
+		`redirectUri=${callbackUrl}`,
+		...(Array.isArray(services) ? [`services=${services.join(',') || 'none'}`] : []),
+		`scopes=${scopeCount}`,
+		`urlLength=${authUrl.length}`,
+		...(flow === 'connect' ? [`loginHint=${Boolean(loginHint)}`] : [])
+	]
+	console.log(`[oauth] Redirecting ${parts.join(' ')}`)
 }
