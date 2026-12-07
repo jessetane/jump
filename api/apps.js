@@ -550,13 +550,11 @@ function resolveConnectLink (rawLink, setup, existingApp) {
 }
 
 function getStaticConnectInit (code = '') {
-	const ctx = common.loadSetupContext(code, { mode: 'setup_static', appType: 'static' })
-	if (!ctx) {
-		throw httpError(403, 'Access denied: invalid or expired setup code.', { logDetail: 'GET /apps/connect rejected: invalid or expired setup code' })
-	}
-	if (ctx.unauthorizedApp) {
-		throw httpError(403, 'Access denied: unauthorized update request.', { logDetail: 'GET /apps/connect rejected: unauthorized update request' })
-	}
+	const ctx = common.requireSetupContext(code, {
+		mode: 'setup_static',
+		appType: 'static',
+		route: 'GET /apps/connect'
+	})
 	const { setup, existingApp } = ctx
 	const providerId = existingApp ? existingApp.provider : (setup.provider || '')
 	const providerDef = providerId ? getProvider(providerId) : null
@@ -605,16 +603,11 @@ function submitStaticConnect (body = {}) {
 	}
 	assertKeys(body, STATIC_CONNECT_KEYS)
 	const code = typeof body.code === 'string' ? body.code.trim() : ''
-	const consumed = common.consumeSetupContext(code, { mode: 'setup_static', appType: 'static' }, ctx => {
-		if (ctx.unauthorizedApp) {
-			throw httpError(403, 'Access denied: unauthorized update request.')
-		}
-		return { ...ctx, validated: validateStaticSubmission(body, ctx.setup, ctx.existingApp) }
-	})
-	if (!consumed) {
-		throw httpError(403, 'Access denied: invalid or expired setup code.')
-	}
-	const { setup, session: activeSession, existingApp: target, validated } = consumed
+	const { setup, session: activeSession, existingApp: target, validated } = common.requireSetupContext(code, {
+		mode: 'setup_static',
+		appType: 'static',
+		consume: true
+	}, ctx => ({ ...ctx, validated: validateStaticSubmission(body, ctx.setup, ctx.existingApp) }))
 	const { providerDef, cleanName, credentials, baseUrl, link: shouldLink } = validated
 	const isUpdate = Boolean(target)
 	const appName = isUpdate
@@ -647,18 +640,18 @@ function submitStaticConnect (body = {}) {
 	}
 }
 
-function getProviderConnectInit ({ providerName = 'google', query, servicesValues = null, base }) {
+function getProviderConnectInit ({ providerName = 'google', query = {}, servicesValues = null, base }) {
 	const provider = getProvider(providerName)
 	if (!isOauthProviderAllowed(provider, 'app')) {
 		throw httpError(404, 'not found')
 	}
-	const ctx = common.loadSetupContext(query.code || '', { mode: 'setup_connect', providerId: provider.id, appType: 'oauth' })
-	if (!ctx) {
-		throw httpError(403, 'Access denied: invalid or expired setup code.', { logDetail: `GET /providers/${provider.id}/connect rejected: invalid or expired setup code` })
-	}
-	if (ctx.unauthorizedApp) {
-		throw httpError(403, 'Access denied: unauthorized re-authentication request.', { logDetail: `GET /providers/${provider.id}/connect rejected: unauthorized re-authentication request` })
-	}
+	const ctx = common.requireSetupContext(query.code || '', {
+		mode: 'setup_connect',
+		providerId: provider.id,
+		appType: 'oauth',
+		route: `GET /providers/${provider.id}/connect`,
+		unauthorizedMessage: 'Access denied: unauthorized re-authentication request.'
+	})
 	provider.requireEnv()
 	const { setup, existingApp } = ctx
 	const resolvedParams = { ...query }
@@ -717,29 +710,21 @@ function submitProviderConsent ({ providerName = 'google', code = null, reauthAp
 		throw httpError(404, 'not found')
 	}
 	const servicesList = (Array.isArray(services) ? services : [services]).filter(v => v !== undefined && v !== null).flatMap(v => String(v).split(','))
-	let loaded
-	try {
-		loaded = common.loadSetupContext(code, { mode: 'setup_connect', providerId: provider.id, appType: 'oauth' }, ctx => {
-			const reauthAppId = ctx.setup.reauthAppId || null
-			if (submittedReauthAppId && submittedReauthAppId !== reauthAppId) {
-				throw httpError(403, 'Access denied: unauthorized re-authentication request.')
-			}
-			if (ctx.unauthorizedApp) {
-				throw httpError(403, 'Access denied: unauthorized re-authentication request.')
-			}
-			provider.requireEnv()
-			return ctx
-		})
-	} catch (err) {
-		if (err.status === 403) {
-			throw httpError(403, err.message, { logDetail: `POST /providers/${provider.id}/consent rejected: ${err.message}` })
+	const { setup, session, existingApp } = common.requireSetupContext(code, {
+		mode: 'setup_connect',
+		providerId: provider.id,
+		appType: 'oauth',
+		route: `POST /providers/${provider.id}/consent`,
+		unauthorizedMessage: 'Access denied: unauthorized re-authentication request.',
+		missingMessage: 'Access denied: admin session required.'
+	}, ctx => {
+		const reauthAppId = ctx.setup.reauthAppId || null
+		if (submittedReauthAppId && submittedReauthAppId !== reauthAppId) {
+			throw httpError(403, 'Access denied: unauthorized re-authentication request.')
 		}
-		throw err
-	}
-	if (!loaded) {
-		throw httpError(403, 'Access denied: admin session required.', { logDetail: `POST /providers/${provider.id}/consent rejected: invalid or expired setup code` })
-	}
-	const { setup, session, existingApp } = loaded
+		provider.requireEnv()
+		return ctx
+	})
 	const reauthAppId = setup.reauthAppId || null
 	const shouldLink = resolveConnectLink(rawLink, setup, existingApp)
 	const rawAppName = rawName !== undefined ? rawName : (setup.name || '')

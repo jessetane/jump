@@ -235,11 +235,10 @@ function prepareAuthorize (query) {
 	let mergeMode = false
 	let resolvedParams = query
 	if (query.code !== undefined) {
-		const ctx = common.loadSetupContext(query.code, { mode: 'setup_link' })
-		if (!ctx) {
-			throw httpError(403, 'Access denied: invalid or expired setup code.', { logDetail: 'GET /oauth/authorize rejected: invalid or expired setup code' })
-		}
-		const { setup, session } = ctx
+		const { setup, session } = common.requireSetupContext(query.code, {
+			mode: 'setup_link',
+			route: 'GET /oauth/authorize'
+		})
 		linkLogins = db.logins.listByUserId(session.userId)
 		if (setup.provider) {
 			enforceSso(() => assertSsoLink(linkLogins, setup.provider))
@@ -327,6 +326,18 @@ function redirectToVerifyOrComplete (base, opts) {
 	return { kind: 'redirect', url: `${base}/oauth/verify?code=${verifyCode}` }
 }
 
+function requireAuthorizeProvider (name) {
+	if (!name) {
+		throw httpError(400, 'OAuth provider or admin token is required', { code: 'invalid_request' })
+	}
+	try {
+		return requireOauthProvider(name, 'auth')
+	} catch (err) {
+		if (err.status !== 400) throw err
+		throw httpError(400, err.message, { code: 'invalid_request' })
+	}
+}
+
 function submitAuthorizeConsent (fields = {}, { base, ip, ua }) {
 	const query = Object.create(null)
 	let providerName = null
@@ -383,46 +394,22 @@ function submitAuthorizeConsent (fields = {}, { base, ip, ua }) {
 	let linkSetupStateId = null
 	let provider
 	if (setupCode) {
-		let loaded
-		try {
-			loaded = common.loadSetupContext(setupCode, { mode: 'setup_link' }, ctx => {
-				if (ctx.setup.provider && providerName && providerName !== ctx.setup.provider) {
-					throw httpError(403, 'Access denied: provider mismatch for setup code.')
-				}
-				const targetProvider = ctx.setup.provider || providerName
-				if (!targetProvider) {
-					throw httpError(400, 'OAuth provider or admin token is required', { code: 'invalid_request' })
-				}
-				provider = requireOauthProvider(targetProvider, 'auth')
-				assertSsoLink(db.logins.listByUserId(ctx.session.userId), provider.id)
-				return ctx
-			})
-		} catch (err) {
-			if (err.status === 400) {
-				throw httpError(400, err.message, { code: 'invalid_request' })
+		const { setup, session } = common.requireSetupContext(setupCode, {
+			mode: 'setup_link',
+			route: 'POST /oauth/authorize/consent'
+		}, ctx => {
+			if (ctx.setup.provider && providerName && providerName !== ctx.setup.provider) {
+				throw httpError(403, 'Access denied: provider mismatch for setup code.')
 			}
-			if (err.status === 403) {
-				const msg = err.message.endsWith('.') ? err.message : `${err.message}.`
-				throw httpError(403, msg, { logDetail: `POST /oauth/authorize/consent rejected: ${msg}` })
-			}
-			throw err
-		}
-		if (!loaded) {
-			throw httpError(403, 'Access denied: invalid or expired setup code.', { logDetail: 'POST /oauth/authorize/consent rejected: invalid or expired setup code' })
-		}
-		linkSession = loaded.session
-		linkMerge = Boolean(loaded.setup.merge)
-		linkSetupStateId = loaded.setup.id
+			provider = requireAuthorizeProvider(ctx.setup.provider || providerName)
+			assertSsoLink(db.logins.listByUserId(ctx.session.userId), provider.id)
+			return ctx
+		})
+		linkSession = session
+		linkMerge = Boolean(setup.merge)
+		linkSetupStateId = setup.id
 	} else {
-		if (!providerName) {
-			throw httpError(400, 'OAuth provider or admin token is required', { code: 'invalid_request' })
-		}
-		try {
-			provider = requireOauthProvider(providerName, 'auth')
-		} catch (err) {
-			if (err.status !== 400) throw err
-			throw httpError(400, err.message, { code: 'invalid_request' })
-		}
+		provider = requireAuthorizeProvider(providerName)
 	}
 	return {
 		kind: 'redirect',

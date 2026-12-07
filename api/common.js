@@ -18,8 +18,7 @@ export {
 	formatUpstreamMeta,
 	formatLinkApp,
 	formatLinkedApps,
-	loadSetupContext,
-	consumeSetupContext,
+	requireSetupContext,
 	beginOauthRedirect
 }
 
@@ -207,20 +206,42 @@ function buildSetupContext (setup, { mode, providerId = null, appType = null } =
 	return { setup, session, existingApp, unauthorizedApp: !existingApp }
 }
 
-function loadSetupContext (code, opts = {}, validate = null) {
-	if (!code) return null
-	const ctx = buildSetupContext(db.states.getState(code), opts)
-	if (!ctx) return null
-	return validate ? validate(ctx) : ctx
-}
-
-function consumeSetupContext (code, opts = {}, validate = null) {
-	if (!code) return null
-	return db.states.consumeState(code, setup => {
-		const ctx = buildSetupContext(setup, opts)
+function requireSetupContext (code, opts = {}, validate = null) {
+	const {
+		mode,
+		providerId = null,
+		appType = null,
+		route = null,
+		consume = false,
+		missingMessage = 'Access denied: invalid or expired setup code.',
+		unauthorizedMessage = 'Access denied: unauthorized update request.'
+	} = opts
+	const logPrefix = route ? `${route} rejected: ` : ''
+	const check = ctx => {
 		if (!ctx) return null
-		return validate ? validate(ctx) : ctx
-	})
+		if (ctx.unauthorizedApp) {
+			const detail = unauthorizedMessage.replace(/^Access denied:\s*|\.$/g, '')
+			throw httpError(403, unauthorizedMessage, logPrefix ? { logDetail: `${logPrefix}${detail}` } : undefined)
+		}
+		if (!validate) return ctx
+		try {
+			return validate(ctx)
+		} catch (err) {
+			if (logPrefix && err.status === 403 && !err.logDetail) {
+				err.logDetail = `${logPrefix}${err.message}`
+			}
+			throw err
+		}
+	}
+	const result = code
+		? (consume
+			? db.states.consumeState(code, setup => check(buildSetupContext(setup, { mode, providerId, appType })))
+			: check(buildSetupContext(db.states.getState(code), { mode, providerId, appType })))
+		: null
+	if (!result) {
+		throw httpError(403, missingMessage, logPrefix ? { logDetail: `${logPrefix}invalid or expired setup code` } : undefined)
+	}
+	return result
 }
 
 function beginOauthRedirect ({ provider, mode, base, state = {}, auth = {}, log = {} }) {
