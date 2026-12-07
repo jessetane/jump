@@ -40,6 +40,7 @@ export {
 	tightenFileMode,
 	requireBoolean,
 	optionalString,
+	requireNonEmptyString,
 	streamAbortError
 }
 
@@ -82,7 +83,7 @@ function httpError (status, message, props) {
 }
 
 function assertKeys (opts, allowed) {
-	if (opts === undefined || opts === null) return
+	if (opts === undefined) return
 	if (!isPlainObject(opts)) {
 		throw httpError(400, 'Options must be a JSON object')
 	}
@@ -118,6 +119,13 @@ function optionalString (val, label) {
 		throw httpError(400, `${label} must be a string`)
 	}
 	return val.trim() || null
+}
+
+function requireNonEmptyString (val, label) {
+	if (typeof val !== 'string' || !val.trim()) {
+		throw httpError(400, `${label} must be a non-empty string`)
+	}
+	return val.trim()
 }
 
 function parseAccountSpec (rawAccount, rawProvider = null) {

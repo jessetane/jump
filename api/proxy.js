@@ -9,10 +9,11 @@ import * as common from './common.js'
 import * as db from '../db/index.js'
 import { getProvider } from '../providers/index.js'
 import { evaluateRules, validatePolicy } from '../policy.js'
-import { HOP_BY_HOP_HEADERS, assertKeys, blockedHostError, getRawBody, getUserAgent, httpError, isAllowedUpstreamHost, isAllowedUpstreamProtocol, isJsonMime, lookupUpstreamHost, optionalString, parseMimeType, positiveNumberEnv, requireBoolean, serializeFormBody, streamAbortError, stripTrailingDot, validateBaseUrl } from '../util.js'
+import { HOP_BY_HOP_HEADERS, assertKeys, blockedHostError, getRawBody, getUserAgent, httpError, isAllowedUpstreamHost, isAllowedUpstreamProtocol, isJsonMime, lookupUpstreamHost, optionalString, parseMimeType, positiveNumberEnv, requireBoolean, requireNonEmptyString, serializeFormBody, streamAbortError, stripTrailingDot, validateBaseUrl } from '../util.js'
 
 export {
 	drainSilently,
+	formatLinkedApps,
 	request,
 	stream,
 	listLogs,
@@ -495,16 +496,28 @@ async function executeBufferedUpstream ({ credentials, url, method, body, baseHe
 const PROXY_REQUEST_KEYS = ['provider', 'url', 'method', 'body', 'headers', 'app']
 const STREAM_EXTRA_STRIPPED_HEADERS = new Set(['x-api-key', 'x-upstream-app'])
 
+function formatLinkedApps (providerLinks, provider, { includeBaseUrl = false } = {}) {
+	return providerLinks.map(l => {
+		const name = l.app?.name || ''
+		const acc = l.app?.account || ''
+		const id = l.targetId || ''
+		const label = name && acc ? `${name} (${acc})` : (name || acc || id)
+		if (!label) return ''
+		const meta = []
+		if (id && label !== id) meta.push(`id=${id}`)
+		const base = includeBaseUrl ? (l.app?.baseUrl || provider.baseUrl) : null
+		if (base) meta.push(base)
+		return meta.length > 0 ? `${label} [${meta.join(', ')}]` : label
+	}).filter(Boolean)
+}
+
 function resolveTargetLink (providerLinks, rawApp, provider) {
 	if (rawApp === undefined || rawApp === null) {
 		if (providerLinks.length === 1) return providerLinks[0]
-		const labels = common.formatLinkedApps(providerLinks, provider).join(', ')
+		const labels = formatLinkedApps(providerLinks, provider).join(', ')
 		throw httpError(400, `Multiple ${provider.name} apps linked to session (${labels}); specify app`)
 	}
-	if (typeof rawApp !== 'string' || !rawApp.trim()) {
-		throw httpError(400, 'app must be a non-empty string')
-	}
-	const id = rawApp.trim()
+	const id = requireNonEmptyString(rawApp, 'app')
 	const target = providerLinks.find(l => l.targetId === id)
 	if (!target) {
 		throw httpError(404, `App not linked to session or not found: ${id}`)
@@ -817,10 +830,10 @@ function parseLogLimit (limit) {
 	return n
 }
 
-async function listLogs (token, opts = {}) {
+function listLogs (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId', 'appId', 'provider', 'allowed', 'limit'])
-	const { sessionId, appId, provider, allowed, limit } = opts || {}
+	const { sessionId, appId, provider, allowed, limit } = opts
 	const cleanSessionId = optionalString(sessionId, 'sessionId')
 	if (!session.admin && cleanSessionId && cleanSessionId !== session.id) {
 		throw httpError(403, 'Access denied: log administration requires admin privileges')

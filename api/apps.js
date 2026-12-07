@@ -3,7 +3,7 @@ import * as db from '../db/index.js'
 import { RESERVED_PROVIDERS, isValidProviderId, getProvider, isOauthProviderAllowed, requireOauthProvider, parseGrantedServices, normalizeServiceSelections } from '../providers/index.js'
 import { resolveShareProvider } from '../sso.js'
 import { parsePolicy } from '../policy.js'
-import { HOP_BY_HOP_HEADERS, assertKeys, httpError, isPlainObject, optionalString, parseAccountSpec, requireBoolean, validateBaseUrl } from '../util.js'
+import { HOP_BY_HOP_HEADERS, assertKeys, httpError, isPlainObject, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString, validateBaseUrl } from '../util.js'
 
 export {
 	list,
@@ -45,7 +45,7 @@ function formatApp (app, { sharesByAppId } = {}) {
 }
 
 function requireValidProviderId (rawProvider) {
-	const provider = common.requireNonEmptyString(rawProvider, 'provider').toLowerCase()
+	const provider = requireNonEmptyString(rawProvider, 'provider').toLowerCase()
 	if (!isValidProviderId(provider)) {
 		const msg = RESERVED_PROVIDERS.has(provider)
 			? `provider cannot be "${provider}"`
@@ -236,7 +236,7 @@ function requireShareTarget (token, opts = {}, allowedKeys = ['appId', 'account'
 	return { session, targetApp, cleanAccount, cleanProvider }
 }
 
-async function list (token, opts = {}) {
+function list (token, opts = {}) {
 	const session = common.requireAdmin(token)
 	assertKeys(opts, [])
 	const ownedApps = db.apps.listByUserId(session.userId)
@@ -259,10 +259,10 @@ async function list (token, opts = {}) {
 	return { apps }
 }
 
-async function connect (token, opts = {}, appUrl) {
+function connect (token, opts = {}, appUrl) {
 	const session = common.requireAdmin(token)
 	assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'link'])
-	let { provider, type, name, credentials, baseUrl, appId, services, policy, link } = opts || {}
+	let { provider, type, name, credentials, baseUrl, appId, services, policy, link } = opts
 	provider = provider === undefined || provider === null ? null : requireValidProviderId(provider)
 	let appType = requireAppType(type)
 	const cleanName = optionalString(name, 'name')
@@ -388,7 +388,7 @@ async function connect (token, opts = {}, appUrl) {
 async function disconnect (token, opts = {}) {
 	const session = common.requireAdmin(token)
 	assertKeys(opts, ['appId', 'revoke'])
-	const { appId, revoke } = opts || {}
+	const { appId, revoke } = opts
 	const targetApp = common.requireApp(session.userId, appId)
 	const shouldRevoke = requireBoolean(revoke, 'revoke', true)
 	if (targetApp.type === 'share') {
@@ -411,10 +411,10 @@ async function disconnect (token, opts = {}) {
 	}
 }
 
-async function update (token, opts = {}) {
+function update (token, opts = {}) {
 	const session = common.requireAdmin(token)
 	assertKeys(opts, ['appId', 'name', 'baseUrl', 'credentials', 'policy'])
-	const { appId, name, baseUrl, credentials, policy } = opts || {}
+	const { appId, name, baseUrl, credentials, policy } = opts
 	const targetApp = common.requireApp(session.userId, appId, { allowShare: false })
 	if (name === undefined && baseUrl === undefined && credentials === undefined && policy === undefined) {
 		throw httpError(400, 'At least one of name, baseUrl, credentials, or policy is required')
@@ -439,9 +439,9 @@ async function update (token, opts = {}) {
 	}
 }
 
-async function share (token, opts = {}) {
+function share (token, opts = {}) {
 	const { session, targetApp, cleanAccount, cleanProvider } = requireShareTarget(token, opts, ['appId', 'account', 'provider', 'policy'])
-	const { policy = null } = opts || {}
+	const { policy = null } = opts
 	const selfLogins = db.logins.listByUserId(session.userId)
 	const isSelf = selfLogins.some(l => {
 		const acc = (l.account || '').toLowerCase()
@@ -482,7 +482,7 @@ async function share (token, opts = {}) {
 	}
 }
 
-async function unshare (token, opts = {}) {
+function unshare (token, opts = {}) {
 	const { targetApp, cleanAccount, cleanProvider } = requireShareTarget(token, opts)
 	const unshared = db.shares.removeByTarget({
 		appId: targetApp.id,
@@ -496,10 +496,10 @@ async function unshare (token, opts = {}) {
 	}
 }
 
-async function link (token, opts = {}) {
+function link (token, opts = {}) {
 	const session = common.requireAdmin(token, 'Access denied: link administration requires admin privileges')
 	assertKeys(opts, ['sessionId', 'appId', 'policy'])
-	const { sessionId, appId, policy = null } = opts || {}
+	const { sessionId, appId, policy = null } = opts
 	const linkPolicy = common.parseValidPolicy(policy)
 	const targetSession = common.requireTargetSession(session.userId, sessionId)
 	const targetApp = common.requireApp(session.userId, appId)
@@ -517,10 +517,10 @@ async function link (token, opts = {}) {
 	}
 }
 
-async function unlink (token, opts = {}) {
+function unlink (token, opts = {}) {
 	const session = common.requireAdmin(token, 'Access denied: link administration requires admin privileges')
 	assertKeys(opts, ['sessionId', 'appId'])
-	const { sessionId, appId } = opts || {}
+	const { sessionId, appId } = opts
 	const targetSession = common.requireTargetSession(session.userId, sessionId)
 	const targetApp = common.requireApp(session.userId, appId)
 	const removed = db.links.remove(targetSession.id, targetApp.appId)

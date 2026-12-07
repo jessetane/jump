@@ -1,11 +1,10 @@
 import * as db from '../db/index.js'
 import { logOauthRedirect } from '../providers/index.js'
 import { parsePolicy, validatePolicy } from '../policy.js'
-import { getBaseUrl, httpError } from '../util.js'
+import { getBaseUrl, httpError, requireNonEmptyString } from '../util.js'
 
 export {
 	resolveOrigin,
-	requireNonEmptyString,
 	parseValidPolicy,
 	requireSession,
 	requireAdmin,
@@ -17,20 +16,12 @@ export {
 	linkSessionApps,
 	formatUpstreamMeta,
 	formatLinkApp,
-	formatLinkedApps,
 	requireSetupContext,
 	beginOauthRedirect
 }
 
 function resolveOrigin (appUrl) {
 	return appUrl ? appUrl.replace(/\/+$/, '') : getBaseUrl()
-}
-
-function requireNonEmptyString (val, label) {
-	if (typeof val !== 'string' || !val.trim()) {
-		throw httpError(400, `${label} must be a non-empty string`)
-	}
-	return val.trim()
 }
 
 function parseValidPolicy (policy) {
@@ -171,21 +162,6 @@ function formatLinkApp (link) {
 		...(appPolicy !== null ? { appPolicy } : {}),
 		policy: linkPolicy
 	}
-}
-
-function formatLinkedApps (providerLinks, provider, { includeBaseUrl = false } = {}) {
-	return providerLinks.map(l => {
-		const name = l.app?.name || ''
-		const acc = l.app?.account || ''
-		const id = l.targetId || ''
-		const label = name && acc ? `${name} (${acc})` : (name || acc || id)
-		if (!label) return ''
-		const meta = []
-		if (id && label !== id) meta.push(`id=${id}`)
-		const base = includeBaseUrl ? (l.app?.baseUrl || provider.baseUrl) : null
-		if (base) meta.push(base)
-		return meta.length > 0 ? `${label} [${meta.join(', ')}]` : label
-	}).filter(Boolean)
 }
 
 function resolveSetupState (setup, expectedMode, expectedProvider = null) {

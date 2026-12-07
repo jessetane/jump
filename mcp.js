@@ -1,6 +1,5 @@
 import RpcEngine from 'rpc-engine'
 import * as api from './api/index.js'
-import { formatLinkedApps } from './api/common.js'
 import * as db from './db/index.js'
 import { getProvider, listOauthProviders, parseProviderTool } from './providers/index.js'
 import { APP_NAME, APP_VERSION, assertKeys, getBody, getBaseUrl, httpError, isPlainObject, sendJson } from './util.js'
@@ -148,7 +147,7 @@ function buildAdminTool () {
 function buildProviderTool (providerName, providerLinks = []) {
 	const provider = getProvider(providerName)
 	const id = provider.id
-	const linkedApps = formatLinkedApps(providerLinks, provider, { includeBaseUrl: true })
+	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
 	const multi = providerLinks.length > 1
 	return {
@@ -265,7 +264,7 @@ async function executeTool (name, args = {}, token, appUrl) {
 			throw httpError(400, 'Tool arguments must be an object')
 		}
 		if (name === 'admin') {
-			const { action: rawAction, ...actionArgs } = args || {}
+			const { action: rawAction, ...actionArgs } = args
 			const action = rawAction || 'whoami'
 			const handle = adminActions[action]
 			if (!handle) {
@@ -356,12 +355,11 @@ const rpcMethods = Object.assign(Object.create(null), {
 	}
 })
 
-async function handleMcp (req, res, token) {
+async function handleMcp (req, res, token, pathname = '/') {
 	const base = getBaseUrl(req)
 	const session = db.sessions.resolve(token)
 	if (!session) {
-		const rawPath = new URL(req.url || '/mcp', 'http://localhost').pathname.replace(/\/+$/, '') || '/'
-		const resourceSuffix = rawPath.startsWith('/mcp/') ? rawPath : ''
+		const resourceSuffix = pathname.startsWith('/mcp/') ? pathname : ''
 		sendJson(res, {
 			jsonrpc: '2.0',
 			id: null,

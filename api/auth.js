@@ -2,7 +2,7 @@ import * as common from './common.js'
 import * as db from '../db/index.js'
 import { listOauthProviders, requireOauthProvider } from '../providers/index.js'
 import { assertSsoLink } from '../sso.js'
-import { assertKeys, httpError, parseAccountSpec, requireBoolean, optionalString } from '../util.js'
+import { assertKeys, httpError, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
 	whoami,
@@ -40,7 +40,7 @@ function formatSession (s, currentSessionId) {
 	}
 }
 
-async function whoami (token, opts = {}, appUrl) {
+function whoami (token, opts = {}, appUrl) {
 	assertKeys(opts, [])
 	const session = db.sessions.resolve(token)
 	if (!session) {
@@ -62,17 +62,17 @@ async function whoami (token, opts = {}, appUrl) {
 	}
 }
 
-async function listSessions (token, opts = {}) {
+function listSessions (token, opts = {}) {
 	const session = common.requireAdmin(token, 'Access denied: session administration requires admin privileges')
 	assertKeys(opts, [])
 	const rawSessions = db.sessions.listByUserId(session.userId)
 	return { sessions: rawSessions.map(s => formatSession(s, session.id)) }
 }
 
-async function getSession (token, opts = {}) {
+function getSession (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId'])
-	const sessionId = common.requireNonEmptyString(opts.sessionId, 'sessionId')
+	const sessionId = requireNonEmptyString(opts.sessionId, 'sessionId')
 	if (!session.admin && sessionId !== session.id) {
 		throw httpError(403, 'Access denied: session administration requires admin privileges')
 	}
@@ -93,7 +93,7 @@ function parseSessionTtl (ttl) {
 	return expiresAt
 }
 
-async function createSession (token, opts = {}) {
+function createSession (token, opts = {}) {
 	const session = common.requireAdmin(token, 'Access denied: session administration requires admin privileges')
 	assertKeys(opts, ['name', 'admin', 'linkAppIds', 'policy', 'ttl'])
 	const { name, admin, linkAppIds = [], policy = null, ttl = null } = opts
@@ -138,11 +138,11 @@ async function createSession (token, opts = {}) {
 	}
 }
 
-async function updateSession (token, opts = {}) {
+function updateSession (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId', 'name', 'admin', 'rotateToken'])
-	const { sessionId, name, admin, rotateToken } = opts || {}
-	if (sessionId !== undefined) common.requireNonEmptyString(sessionId, 'sessionId')
+	const { sessionId, name, admin, rotateToken } = opts
+	if (sessionId !== undefined) requireNonEmptyString(sessionId, 'sessionId')
 	const targetId = sessionId || session.id
 	if (!session.admin && targetId !== session.id) {
 		throw httpError(403, 'Access denied: session administration requires admin privileges')
@@ -171,11 +171,11 @@ async function updateSession (token, opts = {}) {
 	}
 }
 
-async function revokeSession (token, opts = {}) {
+function revokeSession (token, opts = {}) {
 	assertKeys(opts, ['sessionId', 'allOthers'])
-	const { sessionId, allOthers } = opts || {}
+	const { sessionId, allOthers } = opts
 	const session = common.requireSession(token)
-	if (sessionId !== undefined) common.requireNonEmptyString(sessionId, 'sessionId')
+	if (sessionId !== undefined) requireNonEmptyString(sessionId, 'sessionId')
 	const shouldRevokeAllOthers = requireBoolean(allOthers, 'allOthers', false)
 	if (shouldRevokeAllOthers) {
 		if (!session.admin) {
@@ -214,10 +214,10 @@ async function revokeSession (token, opts = {}) {
 	}
 }
 
-async function linkLogin (token, opts = {}, appUrl) {
+function linkLogin (token, opts = {}, appUrl) {
 	const session = common.requireAdmin(token, 'Access denied: login administration requires admin privileges')
 	assertKeys(opts, ['provider', 'merge'])
-	const { provider, merge } = opts || {}
+	const { provider, merge } = opts
 	const cleanProvider = optionalString(provider, 'provider')
 	const shouldMerge = requireBoolean(merge, 'merge', false)
 	const existingLogins = db.logins.listByUserId(session.userId)
@@ -242,10 +242,10 @@ async function linkLogin (token, opts = {}, appUrl) {
 	}
 }
 
-async function unlinkLogin (token, opts = {}) {
+function unlinkLogin (token, opts = {}) {
 	const session = common.requireAdmin(token, 'Access denied: login administration requires admin privileges')
 	assertKeys(opts, ['loginId', 'provider', 'account'])
-	const { loginId = null, provider = null, account = null } = opts || {}
+	const { loginId = null, provider = null, account = null } = opts
 	const { account: cleanAccount, provider: cleanProvider } = parseAccountSpec(account, provider)
 	if (!loginId && !cleanProvider && !cleanAccount) {
 		throw httpError(400, 'loginId, provider, or account is required to unlink a login key')

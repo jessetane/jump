@@ -192,10 +192,10 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	assert.equal((await req('DELETE', '/api/sessions?allOthers=invalid', { token: session.token })).status, 400)
 	assert.equal((await req('DELETE', `/api/apps/${app.id}?revoke=invalid`, { token: session.token })).status, 400)
 	assert.equal((await req('GET', '/api/logs?allowed=invalid', { token: session.token })).status, 400)
-	await assert.rejects(() => api.proxy.listLogs(session.token, { allowed: 'invalid' }), /allowed must be a boolean/)
+	assert.throws(() => api.proxy.listLogs(session.token, { allowed: 'invalid' }), /allowed must be a boolean/)
 	for (const key of ['sessionId', 'appId', 'provider']) {
 		for (const badVal of [true, 123, {}, ['x']]) {
-			await assert.rejects(() => api.proxy.listLogs(session.token, { [key]: badVal }), new RegExp(`${key} must be a string`))
+			assert.throws(() => api.proxy.listLogs(session.token, { [key]: badVal }), new RegExp(`${key} must be a string`))
 			const res = await mcp(session.token, 'admin', { action: 'list_logs', [key]: badVal })
 			assert.equal(res.isError, true)
 			assert.match(res.content[0].text, new RegExp(`${key} must be a string`))
@@ -208,7 +208,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	assert.equal((await mcp(nonAdmin.token, 'admin', { action: 'list_logs', sessionId: '   ' })).isError, undefined)
 	for (const badLimit of ['abc', '0', '-5', '1001', '1.5', '']) {
 		assert.equal((await req('GET', `/api/logs?limit=${encodeURIComponent(badLimit)}`, { token: session.token })).status, 400)
-		await assert.rejects(() => api.proxy.listLogs(session.token, { limit: badLimit }), /limit must be an integer between 1 and 1000/)
+		assert.throws(() => api.proxy.listLogs(session.token, { limit: badLimit }), /limit must be an integer between 1 and 1000/)
 	}
 	assert.equal((await req('GET', '/api/logs?limit=10', { token: session.token })).status, 200)
 	const l1 = db.logs.create({ userId: user.id, sessionId: session.id, appId: app.id, provider: 'stripe', method: 'GET', url: 'https://api.stripe.com/v1/ok', allowed: true, status: 200 })

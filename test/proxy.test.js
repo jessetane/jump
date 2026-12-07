@@ -6,7 +6,6 @@ import net from 'node:net'
 import { PassThrough, Readable } from 'node:stream'
 import zlib from 'node:zlib'
 import { VIRTUAL_UPSTREAM_IP, useServer, baseUrl, testDbPath, createTestSession, withUpstream, withDnsTest, withEnv, withMockFetch, mcp, req, db, providers, proxy, utilMod } from './helpers.js'
-import { formatLinkedApps } from '../api/common.js'
 
 useServer()
 
@@ -887,7 +886,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		const gToolDesc = gTools.find(t => t.name === 'google_api').description
 		assert.match(gToolDesc, new RegExp(`Custom Proxy \\[id=${gStatic.id}, ${upstreamUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`))
 		assert.deepEqual(
-			formatLinkedApps([{ targetId: 'no-base-id', app: { id: 'no-base-id', name: 'No Base' } }], providers.getProvider('stripe'), { includeBaseUrl: true }),
+			proxy.formatLinkedApps([{ targetId: 'no-base-id', app: { id: 'no-base-id', name: 'No Base' } }], providers.getProvider('stripe'), { includeBaseUrl: true }),
 			['No Base [id=no-base-id]']
 		)
 	})

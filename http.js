@@ -69,62 +69,62 @@ const restResources = Object.assign(Object.create(null), {
 		}
 	},
 	whoami: {
-		async GET (req, res, { token, query }) {
-			sendJson(res, await api.auth.whoami(token, query, getBaseUrl(req)))
+		GET (req, res, { token, query }) {
+			sendJson(res, api.auth.whoami(token, query, getBaseUrl(req)))
 		}
 	},
 	logins: {
-		async POST (req, res, { token, body }) {
-			sendJson(res, await api.auth.linkLogin(token, body, getBaseUrl(req)), 201)
+		POST (req, res, { token, body }) {
+			sendJson(res, api.auth.linkLogin(token, body, getBaseUrl(req)), 201)
 		},
 		item: {
 			idKey: 'loginId',
-			async DELETE (req, res, { token, query, id }) {
+			DELETE (req, res, { token, query, id }) {
 				assertKeys(query, [])
-				sendJson(res, await api.auth.unlinkLogin(token, { loginId: id }))
+				sendJson(res, api.auth.unlinkLogin(token, { loginId: id }))
 			}
 		}
 	},
 	sessions: {
-		async GET (req, res, { token, query }) {
-			sendJson(res, await api.auth.listSessions(token, query))
+		GET (req, res, { token, query }) {
+			sendJson(res, api.auth.listSessions(token, query))
 		},
-		async POST (req, res, { token, body }) {
-			sendJson(res, await api.auth.createSession(token, body), 201)
+		POST (req, res, { token, body }) {
+			sendJson(res, api.auth.createSession(token, body), 201)
 		},
-		async DELETE (req, res, { token, query }) {
+		DELETE (req, res, { token, query }) {
 			assertKeys(query, ['allOthers'])
 			if (requireBoolean(query.allOthers, 'allOthers') !== true) {
 				throw httpError(400, 'allOthers=true is required on DELETE /api/sessions; use DELETE /api/sessions/:id to revoke a specific session')
 			}
-			sendJson(res, await api.auth.revokeSession(token, { allOthers: true }))
+			sendJson(res, api.auth.revokeSession(token, { allOthers: true }))
 		},
 		item: {
 			idKey: 'sessionId',
-			async GET (req, res, { token, query, id }) {
+			GET (req, res, { token, query, id }) {
 				assertKeys(query, [])
-				sendJson(res, await api.auth.getSession(token, { sessionId: id }))
+				sendJson(res, api.auth.getSession(token, { sessionId: id }))
 			},
-			async PATCH (req, res, { token, body, id }) {
-				sendJson(res, await api.auth.updateSession(token, { ...body, sessionId: id }))
+			PATCH (req, res, { token, body, id }) {
+				sendJson(res, api.auth.updateSession(token, { ...body, sessionId: id }))
 			},
-			async DELETE (req, res, { token, query, id }) {
+			DELETE (req, res, { token, query, id }) {
 				assertKeys(query, [])
-				sendJson(res, await api.auth.revokeSession(token, { sessionId: id }))
+				sendJson(res, api.auth.revokeSession(token, { sessionId: id }))
 			}
 		}
 	},
 	apps: {
-		async GET (req, res, { token, query }) {
-			sendJson(res, await api.apps.list(token, query))
+		GET (req, res, { token, query }) {
+			sendJson(res, api.apps.list(token, query))
 		},
-		async POST (req, res, { token, body }) {
-			sendJson(res, await api.apps.connect(token, body, getBaseUrl(req)), 201)
+		POST (req, res, { token, body }) {
+			sendJson(res, api.apps.connect(token, body, getBaseUrl(req)), 201)
 		},
 		item: {
 			idKey: 'appId',
-			async PATCH (req, res, { token, body, id }) {
-				sendJson(res, await api.apps.update(token, { ...body, appId: id }))
+			PATCH (req, res, { token, body, id }) {
+				sendJson(res, api.apps.update(token, { ...body, appId: id }))
 			},
 			async DELETE (req, res, { token, query, id }) {
 				assertKeys(query, ['revoke'])
@@ -133,26 +133,26 @@ const restResources = Object.assign(Object.create(null), {
 		}
 	},
 	links: {
-		async POST (req, res, { token, body }) {
-			sendJson(res, await api.apps.link(token, body), 201)
+		POST (req, res, { token, body }) {
+			sendJson(res, api.apps.link(token, body), 201)
 		},
-		async DELETE (req, res, { token, query }) {
+		DELETE (req, res, { token, query }) {
 			assertKeys(query, ['sessionId', 'appId'])
-			sendJson(res, await api.apps.unlink(token, query))
+			sendJson(res, api.apps.unlink(token, query))
 		}
 	},
 	shares: {
-		async POST (req, res, { token, body }) {
-			sendJson(res, await api.apps.share(token, body), 201)
+		POST (req, res, { token, body }) {
+			sendJson(res, api.apps.share(token, body), 201)
 		},
-		async DELETE (req, res, { token, query }) {
+		DELETE (req, res, { token, query }) {
 			assertKeys(query, ['appId', 'account', 'provider'])
-			sendJson(res, await api.apps.unshare(token, query))
+			sendJson(res, api.apps.unshare(token, query))
 		}
 	},
 	logs: {
-		async GET (req, res, { token, query }) {
-			sendJson(res, await api.proxy.listLogs(token, query))
+		GET (req, res, { token, query }) {
+			sendJson(res, api.proxy.listLogs(token, query))
 		}
 	}
 })

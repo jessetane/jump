@@ -103,7 +103,7 @@ const server = http.createServer(async (req, res) => {
 		}
 		if (pathname === '/') {
 			if (req.method === 'POST') {
-				await handleMcp(req, res, token)
+				await handleMcp(req, res, token, pathname)
 				return
 			}
 			if (req.method === 'GET' || req.method === 'HEAD') {
@@ -124,7 +124,7 @@ const server = http.createServer(async (req, res) => {
 			return
 		}
 		if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
-			await handleMcp(req, res, token)
+			await handleMcp(req, res, token, pathname)
 			return
 		}
 		if (pathname.startsWith('/oauth/') || pathname.startsWith('/providers/') || pathname === '/apps/connect') {
