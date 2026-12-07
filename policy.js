@@ -2,7 +2,7 @@ import { hasUrlScheme, resolveTargetUrl, hasPathTraversal, parseMimeType, isJson
 
 export {
 	evaluatePolicy,
-	hasBodyPolicy,
+	evaluateRules,
 	matchPattern,
 	parsePolicy,
 	serializePolicy,
@@ -362,11 +362,6 @@ function parsePolicy (policy) {
 	return res.valid ? res.policy : null
 }
 
-function hasBodyPolicy (policy) {
-	const parsed = parsePolicy(policy)
-	return Boolean(parsed && parsed.some(r => r.body !== undefined))
-}
-
 function matchPattern (pattern, str) {
 	if (!pattern || typeof pattern !== 'string' || typeof str !== 'string') return false
 	if (pattern === '*' || pattern === '**') return true
@@ -418,7 +413,10 @@ function evaluatePolicy (policy, req = {}) {
 	if (!validation.valid) {
 		return { allowed: false, reason: validation.error }
 	}
-	const parsedPolicy = validation.policy
+	return evaluateRules(validation.policy, req)
+}
+
+function evaluateRules (parsedPolicy, req = {}) {
 	if (!parsedPolicy || !Array.isArray(parsedPolicy)) {
 		return { allowed: true }
 	}

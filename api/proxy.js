@@ -8,7 +8,7 @@ import zlib from 'node:zlib'
 import * as common from './common.js'
 import * as db from '../db/index.js'
 import { getProvider } from '../providers/index.js'
-import { evaluatePolicy, hasBodyPolicy } from '../policy.js'
+import { evaluateRules, validatePolicy } from '../policy.js'
 import { HOP_BY_HOP_HEADERS, assertKeys, blockedHostError, getRawBody, getUserAgent, httpError, isAllowedUpstreamHost, isAllowedUpstreamProtocol, isJsonMime, lookupUpstreamHost, optionalString, parseMimeType, positiveNumberEnv, serializeFormBody, streamAbortError, stripTrailingDot, validateBaseUrl } from '../util.js'
 
 export {
@@ -535,22 +535,31 @@ function resolveUpstreamContext (session, provider, rawApp, url, baseHeaders) {
 	const resolvedUrl = provider.normalizeTargetUrl(url, upstreamApp)
 	const contentType = baseHeaders['content-type'] || ''
 	const objectFormat = isFormContentType(contentType) ? 'form' : 'json'
-	const appPolicy = upstreamApp.policy || null
-	const sharePolicy = targetLink.share?.policy || null
-	const inspectsBody = hasBodyPolicy(appPolicy) || hasBodyPolicy(sharePolicy) || hasBodyPolicy(targetLink.policy)
-	const policies = [
-		[appPolicy, 'Operation not permitted by app policy'],
-		[sharePolicy, 'Operation not permitted by shared app policy'],
+	const policies = []
+	for (const [rawPolicy, fallbackMsg] of [
+		[upstreamApp.policy || null, 'Operation not permitted by app policy'],
+		[targetLink.share?.policy || null, 'Operation not permitted by shared app policy'],
 		[targetLink.policy, 'Operation not permitted by session policy']
-	]
+	]) {
+		if (!rawPolicy) continue
+		const check = validatePolicy(rawPolicy)
+		if (!check.valid) {
+			policies.push({ error: check.error || fallbackMsg })
+		} else if (check.policy) {
+			policies.push({ rules: check.policy, fallbackMsg })
+		}
+	}
+	const inspectsBody = policies.some(p => p.rules?.some(r => r.body !== undefined))
 	const checkTargetPolicy = (targetUrl, targetMethod, targetBody, targetContentType) => {
 		const urlCheck = provider.isAllowedUrl(targetUrl, upstreamApp)
 		if (!urlCheck.allowed) {
 			throw httpError(403, urlCheck.reason)
 		}
-		for (const [policy, fallbackMsg] of policies) {
-			if (!policy) continue
-			const check = evaluatePolicy(policy, {
+		for (const p of policies) {
+			if (p.error) {
+				throw httpError(403, `Policy violation: ${p.error}`)
+			}
+			const check = evaluateRules(p.rules, {
 				url: targetUrl,
 				method: targetMethod,
 				body: targetBody,
@@ -558,7 +567,7 @@ function resolveUpstreamContext (session, provider, rawApp, url, baseHeaders) {
 				contentType: targetContentType
 			})
 			if (!check.allowed) {
-				throw httpError(403, `Policy violation: ${check.reason || fallbackMsg}`)
+				throw httpError(403, `Policy violation: ${check.reason || p.fallbackMsg}`)
 			}
 		}
 	}
