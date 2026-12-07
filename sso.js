@@ -3,6 +3,7 @@ import { httpError } from './util.js'
 export {
 	parseSsoDomains,
 	assertSsoLogin,
+	canSsoLink,
 	assertSsoLink,
 	resolveShareProvider,
 	shouldClaimUnscoped
@@ -53,24 +54,34 @@ function assertSsoLogin (provider, account) {
 	}
 }
 
-function assertSsoLink (existingLogins = [], provider, account = null) {
+function ssoLinkError (existingLogins = [], provider, account = null) {
 	const cleanProvider = String(provider || '').trim().toLowerCase()
 	const domains = parseSsoDomains()
 	for (const login of existingLogins) {
 		const existingPin = getSsoDomain(login.account, domains)
 		if (existingPin && existingPin.provider !== cleanProvider) {
-			throw httpError(403, `Access denied: SSO domain "${existingPin.domain}" prevents linking logins from "${cleanProvider}"`)
+			return `Access denied: SSO domain "${existingPin.domain}" prevents linking logins from "${cleanProvider}"`
 		}
 	}
 	const targetPin = account ? getSsoDomain(account, domains) : null
 	if (targetPin) {
 		if (targetPin.provider !== cleanProvider) {
-			throw httpError(403, `Access denied: SSO domain "${targetPin.domain}" requires linking with "${targetPin.provider}"`)
+			return `Access denied: SSO domain "${targetPin.domain}" requires linking with "${targetPin.provider}"`
 		}
 		if (existingLogins.some(l => String(l.provider || '').trim().toLowerCase() !== targetPin.provider)) {
-			throw httpError(403, `Access denied: SSO domain "${targetPin.domain}" cannot be linked to an account with other sign-in providers`)
+			return `Access denied: SSO domain "${targetPin.domain}" cannot be linked to an account with other sign-in providers`
 		}
 	}
+	return null
+}
+
+function canSsoLink (existingLogins = [], provider, account = null) {
+	return ssoLinkError(existingLogins, provider, account) === null
+}
+
+function assertSsoLink (existingLogins = [], provider, account = null) {
+	const reason = ssoLinkError(existingLogins, provider, account)
+	if (reason) throw httpError(403, reason)
 }
 
 function resolveShareProvider (selfLogins = [], targetAccount, explicitProvider = null) {

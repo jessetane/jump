@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual, randomUUID } from 'node:crypto'
 import * as common from './common.js'
 import * as db from '../db/index.js'
 import { getProvider, isOauthProviderAllowed, listOauthProviders, requireOauthProvider, summarizeScopes } from '../providers/index.js'
-import { assertSsoLogin, assertSsoLink, shouldClaimUnscoped } from '../sso.js'
+import { assertSsoLogin, canSsoLink, assertSsoLink, shouldClaimUnscoped } from '../sso.js'
 import { isLoopbackHost } from '../net.js'
 import { httpError, isPlainObject } from '../util.js'
 
@@ -241,15 +241,7 @@ function prepareAuthorize (query) {
 	const clientName = deriveClientName(query.client_id, query.client_name)
 	let authProviders = listOauthProviders('auth').map(p => ({ id: p.id, name: p.name }))
 	if (linkMode && !resolvedParams.provider && linkLogins) {
-		authProviders = authProviders.filter(p => {
-			try {
-				assertSsoLink(linkLogins, p.id)
-				return true
-			} catch (err) {
-				if (err.status === 403) return false
-				throw err
-			}
-		})
+		authProviders = authProviders.filter(p => canSsoLink(linkLogins, p.id))
 	}
 	return {
 		params: resolvedParams,
@@ -370,20 +362,21 @@ function submitAuthorizeConsent (fields = {}, { base, ip, ua }) {
 	let linkSetupStateId = null
 	let provider
 	if (setupCode) {
-		const { setup, session } = common.requireSetupContext(setupCode, {
+		const ctx = common.requireSetupContext(setupCode, {
 			mode: 'setup_link',
 			route: 'POST /oauth/authorize/consent'
 		}, ctx => {
 			if (ctx.setup.provider && providerName && providerName !== ctx.setup.provider) {
 				throw httpError(403, 'Access denied: provider mismatch for setup code.')
 			}
-			provider = requireAuthorizeProvider(ctx.setup.provider || providerName)
-			assertSsoLink(db.logins.listByUserId(ctx.session.userId), provider.id)
-			return ctx
+			const resolvedProvider = requireAuthorizeProvider(ctx.setup.provider || providerName)
+			assertSsoLink(db.logins.listByUserId(ctx.session.userId), resolvedProvider.id)
+			return { ...ctx, provider: resolvedProvider }
 		})
-		linkSession = session
-		linkMerge = Boolean(setup.merge)
-		linkSetupStateId = setup.id
+		linkSession = ctx.session
+		linkMerge = Boolean(ctx.setup.merge)
+		linkSetupStateId = ctx.setup.id
+		provider = ctx.provider
 	} else {
 		provider = requireAuthorizeProvider(providerName)
 	}
