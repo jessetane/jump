@@ -1,8 +1,9 @@
 import fs from 'node:fs'
+import { renderHeadMeta } from './icon.js'
 import * as api from './api/index.js'
 import { isValidProviderId, RESERVED_PROVIDERS } from './providers/index.js'
 import { getBaseUrl, getClientIp } from './net.js'
-import { APP_NAME, assertKeys, escapeHtml, getBody, httpError, isJsonMime, parseJsonObject, redirect, requireBoolean, searchParamsToObject, sendHtml, sendJson, sendText } from './util.js'
+import { APP_DESCRIPTION, APP_NAME, assertKeys, escapeHtml, getBody, httpError, isJsonMime, parseJsonObject, redirect, requireBoolean, searchParamsToObject, sendHtml, sendJson, sendText } from './util.js'
 
 export {
 	handleHttp
@@ -206,20 +207,22 @@ async function handleRest (req, res, { pathname, url, query, token }) {
 	throw httpError(404, 'not found')
 }
 
-function sendInitHtml (res, template, initData) {
+function sendInitHtml (res, req, template, initData, title) {
 	const html = template
 		.replaceAll('{{APP_NAME}}', () => escapeHtml(APP_NAME))
+		.replace('{{HEAD_META}}', () => renderHeadMeta({ baseUrl: getBaseUrl(req), title, description: APP_DESCRIPTION }))
 		.replace('{{INIT_DATA}}', () => JSON.stringify(initData).replace(/</g, '\\u003c'))
 	sendHtml(res, html)
 }
 
-function renderCardPage (title, subtitle, bodyHtml) {
+function renderCardPage (req, title, subtitle, bodyHtml) {
 	return `<!DOCTYPE html>
 <html>
 	<head>
 		<meta charset=utf-8>
 		<meta name="viewport" content="width=device-width,initial-scale=1">
 		<title>${escapeHtml(title)}</title>
+		${renderHeadMeta({ baseUrl: getBaseUrl(req), title, description: APP_DESCRIPTION })}
 		<link rel="stylesheet" href="/style.css">
 	</head>
 	<body class=column>
@@ -271,28 +274,29 @@ function handleOauthJsonError (res, err, logWarn = false) {
 	sendJson(res, { error: err.code || 'invalid_request', error_description: err.message }, err.status)
 }
 
-function renderAuthResult (res, merged, account) {
+function renderAuthResult (req, res, merged, account) {
 	sendHtml(res, renderCardPage(
+		req,
 		merged ? 'Accounts Merged' : 'Login Linked',
 		merged ? `Merged <strong>${escapeHtml(account)}</strong>` : `Linked <strong>${escapeHtml(account)}</strong>`,
 		`<p class="subtitle">You can close this window and return to your agent.</p>`
 	))
 }
 
-function sendLoginResult (res, result) {
+function sendLoginResult (req, res, result) {
 	if (result.kind === 'redirect') {
 		redirect(res, result.url)
 		return
 	}
 	if (result.kind === 'linked') {
-		renderAuthResult(res, result.merged, result.account)
+		renderAuthResult(req, res, result.merged, result.account)
 		return
 	}
 	res.setHeader('cache-control', 'no-store')
 	sendText(res, `user: ${result.account}\ntoken: ${result.token}\n\nheader:\nAuthorization: Bearer ${result.token}\n`)
 }
 
-function renderVerifyPage (res, { code, displayAccount, actionVerb, apps }) {
+function renderVerifyPage (req, res, { code, displayAccount, actionVerb, apps }) {
 	let appsHtml = ''
 	if (apps.length > 0) {
 		const items = apps.map(app => {
@@ -302,15 +306,17 @@ function renderVerifyPage (res, { code, displayAccount, actionVerb, apps }) {
 		appsHtml = `<div class="app-list"><div class="app-list-title">Link connected apps</div>${items}</div>`
 	}
 	sendHtml(res, renderCardPage(
+		req,
 		`${APP_NAME} verify`,
 		`${actionVerb} session for <strong>${escapeHtml(displayAccount)}</strong>`,
 		`<form method="POST" action="/oauth/verify"><input type="hidden" name="code" value="${escapeHtml(code)}">${appsHtml}<button type="submit">${actionVerb} Session</button></form>`
 	))
 }
 
-function renderConnectResult (res, { updated, providerName, account, linked, sessionName }) {
+function renderConnectResult (req, res, { updated, providerName, account, linked, sessionName }) {
 	if (updated) {
 		sendHtml(res, renderCardPage(
+			req,
 			`${providerName} Updated`,
 			`${escapeHtml(providerName)} credentials updated`,
 			'<p class="subtitle">Linked sessions will resume automatically.</p>'
@@ -321,6 +327,7 @@ function renderConnectResult (res, { updated, providerName, account, linked, ses
 		? `Linked to <strong>${escapeHtml(sessionName)}</strong>. You can close this window and return to your agent.`
 		: 'Saved without linking to your current session. You can close this window and return to your agent.'
 	sendHtml(res, renderCardPage(
+		req,
 		`${providerName} Connected`,
 		`Connected <strong>${escapeHtml(account)}</strong>`,
 		`<p class="subtitle">${detail}</p>`
@@ -364,12 +371,12 @@ async function handleRegister (req, res) {
 }
 
 function handleAuthorize (req, res, query) {
-	sendInitHtml(res, AUTHORIZE_HTML, api.oauth.prepareAuthorize(query))
+	sendInitHtml(res, req, AUTHORIZE_HTML, api.oauth.prepareAuthorize(query), `${APP_NAME} sign in`)
 }
 
 async function handleAuthorizeConsent (req, res) {
 	const params = await readFormParams(req)
-	sendLoginResult(res, api.oauth.submitAuthorizeConsent(searchParamsToObject(params), {
+	sendLoginResult(req, res, api.oauth.submitAuthorizeConsent(searchParamsToObject(params), {
 		base: getBaseUrl(req),
 		ip: getClientIp(req),
 		ua: req.headers['user-agent'] || null
@@ -378,11 +385,11 @@ async function handleAuthorizeConsent (req, res) {
 
 async function handleVerify (req, res, query) {
 	if (req.method === 'GET') {
-		renderVerifyPage(res, api.oauth.getVerifyContext(query.code))
+		renderVerifyPage(req, res, api.oauth.getVerifyContext(query.code))
 		return
 	}
 	const params = await readFormParams(req)
-	sendLoginResult(res, api.oauth.submitVerify({
+	sendLoginResult(req, res, api.oauth.submitVerify({
 		code: params.get('code') || query.code,
 		appIds: params.getAll('app_id'),
 		ip: getClientIp(req),
@@ -401,11 +408,11 @@ async function handleCallback (req, res, query) {
 		query
 	})
 	if (oauthState.mode === 'auth') {
-		sendLoginResult(res, api.oauth.completeUpstreamAuth({ provider, oauthState, exchanged, base }))
+		sendLoginResult(req, res, api.oauth.completeUpstreamAuth({ provider, oauthState, exchanged, base }))
 		return
 	}
 	if (oauthState.mode === 'login') {
-		sendLoginResult(res, api.oauth.completeUpstreamLogin({
+		sendLoginResult(req, res, api.oauth.completeUpstreamLogin({
 			provider,
 			oauthState,
 			exchanged,
@@ -414,7 +421,7 @@ async function handleCallback (req, res, query) {
 		}))
 		return
 	}
-	renderConnectResult(res, api.apps.completeConnect({ provider, oauthState, exchanged }))
+	renderConnectResult(req, res, api.apps.completeConnect({ provider, oauthState, exchanged }))
 }
 
 async function handleToken (req, res) {
@@ -434,7 +441,7 @@ function handleStaticConnect (req, res, query) {
 	if (req.method !== 'GET') {
 		throw httpError(405, 'Method Not Allowed')
 	}
-	sendInitHtml(res, STATIC_CONNECT_HTML, api.apps.getStaticConnectInit(query.code || ''))
+	sendInitHtml(res, req, STATIC_CONNECT_HTML, api.apps.getStaticConnectInit(query.code || ''), `${APP_NAME} connect`)
 }
 
 async function handleStaticConnectSubmit (req, res) {
@@ -453,7 +460,7 @@ function handleProviderConnect (req, res, query, providerName, url) {
 		services: url?.searchParams ? url.searchParams.getAll('services') : null,
 		base: getBaseUrl(req)
 	})
-	sendInitHtml(res, CONNECT_HTML, initData)
+	sendInitHtml(res, req, CONNECT_HTML, initData, `${APP_NAME} connect`)
 }
 
 async function handleProviderConsent (req, res, providerName) {

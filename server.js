@@ -1,21 +1,36 @@
 import http from 'node:http'
 import fs from 'node:fs'
+import { renderHeadMeta, renderIconPng, renderIconSvg, renderIco } from './icon.js'
 import { handleHttp } from './http.js'
 import { handleMcp } from './mcp.js'
 import { listOauthProviders, parseOauthProviders } from './providers/index.js'
 import * as db from './db/index.js'
 import { parseSsoDomains } from './sso.js'
 import { getBaseUrl, getClientIp, parseAppUrl } from './net.js'
-import { APP_NAME, escapeHtml, getUserAgent, httpError, positiveNumberEnv, searchParamsToObject, sendJson, sendHtml } from './util.js'
+import { APP_DESCRIPTION, APP_NAME, escapeHtml, getUserAgent, httpError, positiveNumberEnv, searchParamsToObject, sendJson, sendHtml } from './util.js'
 
 export { server, bootstrapLocalAdmin }
 
 const INDEX_HTML = fs.readFileSync(new URL('./public/index.html', import.meta.url), 'utf8')
 const STYLE_CSS = fs.readFileSync(new URL('./public/style.css', import.meta.url), 'utf8')
 const OAUTH_SCOPES_JS = fs.readFileSync(new URL('./public/oauth-scopes.js', import.meta.url), 'utf8')
+const ICON_16_PNG = renderIconPng(16, { halo: 0.05 })
+const ICON_32_PNG = renderIconPng(32, { halo: 0.05 })
+const ICON_180_PNG = renderIconPng(180, { bg: [0xff, 0xff, 0xff] })
+const ICON_512_PNG = renderIconPng(512, { bg: [0xff, 0xff, 0xff] })
+const ICON_SVG = renderIconSvg()
+const ICON_ICO = renderIco([
+	{ size: 16, png: ICON_16_PNG },
+	{ size: 32, png: ICON_32_PNG }
+])
 const STATIC_ASSETS = new Map([
 	['/style.css', { type: 'text/css; charset=utf-8', body: STYLE_CSS }],
-	['/oauth-scopes.js', { type: 'application/javascript; charset=utf-8', body: OAUTH_SCOPES_JS }]
+	['/oauth-scopes.js', { type: 'application/javascript; charset=utf-8', body: OAUTH_SCOPES_JS }],
+	['/favicon.svg', { type: 'image/svg+xml; charset=utf-8', body: ICON_SVG }],
+	['/favicon.ico', { type: 'image/x-icon', body: ICON_ICO }],
+	['/favicon.png', { type: 'image/png', body: ICON_32_PNG }],
+	['/apple-touch-icon.png', { type: 'image/png', body: ICON_180_PNG }],
+	['/icon.png', { type: 'image/png', body: ICON_512_PNG }]
 ])
 const corsOrigin = process.env.CORS_ORIGIN || '*'
 
@@ -108,7 +123,11 @@ const server = http.createServer(async (req, res) => {
 				return
 			}
 			if (req.method === 'GET' || req.method === 'HEAD') {
-				sendHtml(res, INDEX_HTML.replaceAll('{{APP_NAME}}', () => escapeHtml(APP_NAME)).replaceAll('{{APP_URL}}', () => escapeHtml(getBaseUrl(req))))
+				const baseUrl = getBaseUrl(req)
+				sendHtml(res, INDEX_HTML
+					.replaceAll('{{APP_NAME}}', () => escapeHtml(APP_NAME))
+					.replaceAll('{{APP_URL}}', () => escapeHtml(baseUrl))
+					.replace('{{HEAD_META}}', () => renderHeadMeta({ baseUrl, title: APP_NAME, description: APP_DESCRIPTION })))
 				return
 			}
 			throw httpError(405, 'Method Not Allowed')

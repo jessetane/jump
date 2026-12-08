@@ -3,6 +3,7 @@ import fs from 'node:fs'
 export {
 	APP_NAME,
 	APP_VERSION,
+	APP_DESCRIPTION,
 	HOP_BY_HOP_HEADERS,
 	getRawBody,
 	getBody,
@@ -29,7 +30,7 @@ export {
 	streamAbortError
 }
 
-const { name: APP_NAME, version: APP_VERSION } = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const { name: APP_NAME, version: APP_VERSION, description: APP_DESCRIPTION } = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 
 const HOP_BY_HOP_HEADERS = [
 	'connection',
