@@ -2,7 +2,7 @@
 MCP proxy for HTTP APIs.
 
 ## Why
-Giving agents access to APIs usually means installing or writing bespoke scripts or MCP servers, burning context on dozens of incomplete tool schemas and embedding raw API keys or OAuth tokens. Models already speak HTTP: `jump` turns any HTTP API into an MCP tool on the fly without wrapper code, holds upstream credentials in one place, and hands out revocable, policy-scoped access to trusted or untrusted agents, scripts, and teammates without ever exposing them.
+Giving agents access to APIs usually means installing or writing bespoke scripts or MCP servers, burning context on dozens of incomplete tool schemas and embedding raw API keys or OAuth tokens. Models already speak HTTP: `jump` turns any HTTP API into an MCP tool on the fly without wrapper code, handing out revocable, policy-scoped access to trusted or untrusted agents, scripts, and teammates without ever exposing upstream credentials.
 
 ## How
 
