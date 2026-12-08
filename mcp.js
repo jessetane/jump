@@ -132,7 +132,7 @@ function buildAdminTool () {
 					}
 				},
 				admin: { type: 'boolean', description: 'Grant or revoke admin permissions on a session (used for create_session and update_session).' },
-				ttl: { type: ['number', 'null'], description: 'Optional session lifetime in seconds for create_session (omit or null for no expiry; choose a short lifespan like 60 for one-off scripts to avoid revocation overhead).' },
+				ttl: { type: ['number', 'null'], description: 'Optional session lifetime in seconds for create_session (omit or null for no expiry; use a short lifespan for one-off scripts to skip manual revocation).' },
 				rotateToken: { type: 'boolean', description: 'When action is update_session, set to true to rotate and regenerate the session bearer token.' },
 				merge: { type: 'boolean', description: 'When action is link_login, set to true to merge an existing account into the current user if that login is already registered.' },
 				revoke: { type: 'boolean', description: 'When action is disconnect_app, set to false to remove locally without upstream revocation (defaults to true).' },
