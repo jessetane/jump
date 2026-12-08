@@ -2,14 +2,15 @@
 MCP proxy for HTTP APIs.
 
 ## Why
-Giving agents access to APIs usually means installing or writing bespoke scripts or MCP servers, burning context on dozens of incomplete tool schemas and embedding raw API keys or OAuth tokens. Models already speak HTTP: `jump` turns any HTTP API into an MCP tool on the fly without wrapper code, holds the upstream credentials in one place and lets you hand out revocable, policy-scoped access to trusted agents, untrusted agents, scripts and teammates without exposing underlying credentials.
+Giving agents access to APIs usually means installing or writing bespoke scripts or MCP servers, burning context on dozens of incomplete tool schemas and embedding raw API keys or OAuth tokens. Models already speak HTTP: `jump` turns any HTTP API into an MCP tool on the fly without wrapper code, holds upstream credentials in one place, and hands out revocable, policy-scoped access to trusted or untrusted agents, scripts, and teammates without ever exposing them.
 
 ## How
 
 * **Client sessions** - Sign in from an MCP client via OAuth (or a local bootstrap token). Mint revocable / non-admin sessions for other agents and scripts.
 * **Upstream apps** - Each linked provider exposes one `<provider>_api` MCP tool:
-	* **OAuth** - Ships with [`google`](providers/google.js) and [`github`](providers/github.js); adding a new config in [`providers/`](providers) is trivial (patches welcome).
+	* **OAuth** - Ships with built-in configs in [`providers/`](providers); adding a new one is trivial (patches welcome).
 	* **Static credentials** - Any HTTPS API at runtime using `Bearer`, `Basic`, custom HTTP `headers`, or `query` parameters.
+* **Code mode** - Agents reach for scripts automatically on loops, bulk queries, and large payloads. `jump` enables the handoff with its streaming proxy and short-lived, policy-scoped bearer tokens.
 * **Linking & sharing** - Link multiple apps to one session, fan one app across many sessions, or share apps with other users without exposing secrets.
 * **Request policies** - Attach ordered `allow`/`deny` rules matching HTTP method, origin, path, query and body to any app, share or session link.
 
@@ -21,7 +22,7 @@ $ npm i
 $ cp .env.example .env
 ```
 
-For upstream OAuth providers (`google`, `github`, etc.), register `https://<host>/oauth/callback` as the redirect URI in the provider's developer console and set `<PROVIDER>_CLIENT_ID` and `<PROVIDER>_CLIENT_SECRET` in `.env`. If no OAuth providers are configured, `jump` bootstraps a `localhost` admin bearer token on first startup and prints it to stdout.
+For any OAuth provider in [`providers/`](providers), register `https://<host>/oauth/callback` as the redirect URI in the provider's developer console and set `<PROVIDER>_CLIENT_ID` and `<PROVIDER>_CLIENT_SECRET` in `.env`. If no OAuth providers are configured, `jump` bootstraps a `localhost` admin bearer token on first startup and prints it to stdout.
 
 On first run, `jump` auto-generates `<DB_PATH>.key` alongside the database unless an encryption key is configured; see [Security](#security) before deploying to production.
 
@@ -183,7 +184,7 @@ GET    /api/logs                                # list usage logs (sessionId, ap
 ALL    /api/:provider/*                         # streaming http proxy
 ```
 
-For `ALL /api/:provider/*`, authenticate with your session `Authorization: Bearer <token>`, pass `X-Upstream-App: <id>` when multiple apps are linked for the same provider (stripped before forwarding), and pass upstream path/query parameters directly in the URL.
+`ALL /api/:provider/*` is the streaming HTTP interface for scripting, code mode, etc. Send `Authorization: Bearer <token>` and append the same relative `url` and query string you would pass to `<provider>_api`. Pass `X-Upstream-App: <id>` (stripped before forwarding) when multiple apps share a provider.
 
 ## Security
 
