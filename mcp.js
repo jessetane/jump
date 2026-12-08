@@ -145,15 +145,18 @@ function buildAdminTool () {
 	}
 }
 
-function buildProviderTool (providerName, providerLinks = []) {
+function buildProviderTool (providerName, providerLinks = [], { admin = false, base = '' } = {}) {
 	const provider = getProvider(providerName)
 	const id = provider.id
 	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
 	const multi = providerLinks.length > 1
+	const httpHint = admin && base
+		? ` Direct HTTP proxy (code mode / scripts): pass the same url after ${base}/api/${id}/ with a scoped Bearer token from admin create_session${multi ? ' and X-Upstream-App: <id>' : ''}.`
+		: ''
 	return {
 		name: `${id}_api`,
-		description: `${provider.toolDescription()}${appsHint}`,
+		description: `${provider.toolDescription()}${appsHint}${httpHint}`,
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -271,7 +274,7 @@ async function executeTool (name, args = {}, auth, appUrl) {
 	}
 }
 
-function getAvailableTools (session) {
+function getAvailableTools (session, base) {
 	const links = db.links.listBySessionId(session.id)
 	const list = []
 	if (session.admin) {
@@ -284,18 +287,19 @@ function getAvailableTools (session) {
 		if (!grouped.has(p)) grouped.set(p, [])
 		grouped.get(p).push(link)
 	}
+	const opts = { admin: Boolean(session.admin), base }
 	for (const [providerName, providerLinks] of grouped.entries()) {
-		list.push(buildProviderTool(providerName, providerLinks))
+		list.push(buildProviderTool(providerName, providerLinks, opts))
 	}
 	return list
 }
 
 function buildServerInstructions (session, base) {
 	const lines = [
-		`This server proxies upstream APIs using server-held credentials, enforced by the current session's linked apps and policies. Use <provider>_api tools for individual calls; if your environment can run code (and you have a bearer token), ${base}/api/<provider>/* also accepts direct HTTP requests ("Authorization: Bearer <token>", plus "X-Upstream-App: <id>" when multiple apps are linked) for complex workflows or large payloads.`
+		`Proxies upstream APIs with server-held credentials under this session's linked apps and policies. Use <provider>_api for single calls; for scripts (code mode) with a bearer token, ${base}/api/<provider>/* forwards the same target url directly ("Authorization: Bearer <token>", plus "X-Upstream-App: <id>" when multiple apps are linked).`
 	]
 	if (session.admin) {
-		lines.push('Use admin to manage sessions, apps, shares, and policies; prefer minting scoped (admin: false) tokens via create_session with minimal linkAppIds and policy rules, passing ttl for temporary scripts or subagents (so explicit revocation is not required) and omitting for persistent integrations.')
+		lines.push('Use admin to manage sessions, apps, shares, and policies; prefer minting scoped (admin: false) tokens via create_session with minimal linkAppIds and policy rules, passing ttl for temporary scripts or subagents.')
 	}
 	return lines.join(' ')
 }
@@ -324,7 +328,7 @@ function createRpcMethods (session, base) {
 		},
 		'tools/list': () => {
 			console.log('[mcp] tools/list')
-			return { tools: getAvailableTools(session) }
+			return { tools: getAvailableTools(session, base) }
 		},
 		'tools/call': params => {
 			const name = params?.name
