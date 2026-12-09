@@ -1162,3 +1162,48 @@ test('provider defaultHeaders apply Accept JSON by default for quickbooks while 
 		assert.equal(qbLogs[4].requestId, 'intuit-tid-999')
 	})
 })
+
+test('MCP requests with non-empty string body require explicit Content-Type header while policy denials still win first', async () => {
+	const received = []
+	await withUpstream((r, upstreamRes) => {
+		const chunks = []
+		r.on('data', c => chunks.push(c))
+		r.on('end', () => {
+			received.push({ method: r.method, url: r.url, ct: r.headers['content-type'] || null, body: Buffer.concat(chunks).toString('utf8') })
+			upstreamRes.writeHead(200, { 'content-type': 'application/json' })
+			upstreamRes.end(JSON.stringify({ ok: true }))
+		})
+	}, async ({ url: upstreamUrl }) => {
+		const { user, session } = createTestSession({ account: 'str-body@example.com', admin: true, withApp: false })
+		const app = db.apps.create({
+			userId: user.id,
+			provider: 'github',
+			type: 'static',
+			name: 'StrBody',
+			baseUrl: upstreamUrl,
+			credentials: { headers: { authorization: 'Bearer tok' } },
+			policy: [
+				{ action: 'deny', methods: ['POST'], path: '/blocked', description: 'Blocked by policy' },
+				{ action: 'allow', methods: ['GET', 'POST'], path: '/**' }
+			]
+		})
+		db.links.create({ sessionId: session.id, appId: app.id })
+		const missingCt = await mcp(session.token, 'github_api', { url: '/items', method: 'POST', body: '{"a":1}' })
+		assert.equal(missingCt.isError, true)
+		assert.match(missingCt.content[0].text, /Pass JSON request bodies as an object/)
+		const blockedFirst = await mcp(session.token, 'github_api', { url: '/blocked', method: 'POST', body: '{"a":1}' })
+		assert.equal(blockedFirst.isError, true)
+		assert.match(blockedFirst.content[0].text, /Blocked by policy/)
+		const withCt = await mcp(session.token, 'github_api', { url: '/items', method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'hello' })
+		assert.equal(withCt.isError, undefined)
+		const emptyOnPost = await mcp(session.token, 'github_api', { url: '/items', method: 'POST', body: '' })
+		assert.equal(emptyOnPost.isError, undefined)
+		const getWithStr = await mcp(session.token, 'github_api', { url: '/items', method: 'GET', body: 'ignored' })
+		assert.equal(getWithStr.isError, undefined)
+		assert.deepEqual(received, [
+			{ method: 'POST', url: '/items', ct: 'text/plain', body: 'hello' },
+			{ method: 'POST', url: '/items', ct: null, body: '' },
+			{ method: 'GET', url: '/items', ct: null, body: '' }
+		])
+	})
+})

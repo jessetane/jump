@@ -170,7 +170,7 @@ function buildProviderTool (providerName, providerLinks = [], { admin = false, b
 				},
 				body: {
 					type: ['object', 'string'],
-					description: 'Request body: objects send as JSON (or form-encoded when headers["content-type"] is "application/x-www-form-urlencoded"); strings are sent raw as-is.'
+					description: 'Request body: pass an object for JSON (or form-encoded with headers["content-type"]); string bodies require headers["content-type"].'
 				},
 				headers: {
 					type: 'object',

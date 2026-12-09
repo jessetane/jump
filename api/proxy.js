@@ -207,6 +207,9 @@ async function request (opts = {}, auth) {
 	return runProxyCall({ auth, providerName, url, method, app, headers }, async ({ session, provider, normalizedMethod, baseHeaders, timeoutMs, ctx, logState, recordLog }) => {
 		ctx.checkTargetPolicy(ctx.resolvedUrl, normalizedMethod, body, ctx.contentType)
 		logState.allowed = true
+		if (typeof body === 'string' && body.length > 0 && reqMethodAllowsBody(normalizedMethod) && !parseMimeType(ctx.contentType)) {
+			throw httpError(400, 'Pass JSON request bodies as an object, or set headers["content-type"] for raw string bodies')
+		}
 		const credentials = await resolveUpstreamCredentials(session, provider, ctx.targetLink, ctx.upstreamApp)
 		logState.credentials = credentials
 		let upstreamStatus = 200
