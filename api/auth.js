@@ -73,19 +73,23 @@ function listSessions (token, opts = {}) {
 	return { sessions: rawSessions.map(s => formatSession(s, session.id)) }
 }
 
+function resolveTargetSession (session, sessionId, cap, deniedMessage) {
+	if (sessionId === session.id || hasCapability(session, cap)) {
+		return common.requireTargetSession(session.userId, sessionId)
+	}
+	const target = db.sessions.getActive(sessionId)
+	if (!target || target.userId !== session.userId || target.parentId !== session.id) {
+		throw httpError(403, deniedMessage)
+	}
+	return target
+}
+
 function getSession (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId'])
 	const sessionId = requireNonEmptyString(opts.sessionId, 'sessionId')
-	if (!hasCapability(session, 'audit') && sessionId !== session.id) {
-		const target = db.sessions.getActive(sessionId)
-		if (!target || target.userId !== session.userId || target.parentId !== session.id) {
-			throw httpError(403, 'Access denied: requires audit capability')
-		}
-		return { session: formatSession(target, session.id) }
-	}
-	const targetSession = common.requireTargetSession(session.userId, sessionId)
-	return { session: formatSession(targetSession, session.id) }
+	const target = resolveTargetSession(session, sessionId, 'audit', 'Access denied: requires audit capability')
+	return { session: formatSession(target, session.id) }
 }
 
 function parseSessionTtl (ttl) {
@@ -233,24 +237,11 @@ function revokeSession (token, opts = {}) {
 		}
 	}
 	if (sessionId && sessionId !== session.id) {
-		if (!isAdmin) {
-			const target = db.sessions.getActive(sessionId)
-			if (!target || target.userId !== session.userId || target.parentId !== session.id) {
-				throw httpError(403, 'Access denied: revoking other sessions requires admin capability')
-			}
-			db.sessions.remove(target.id)
-			return {
-				revoked: true,
-				sessionId: target.id,
-				isCurrent: false,
-				message: 'Session revoked.'
-			}
-		}
-		const targetSession = common.requireTargetSession(session.userId, sessionId)
-		db.sessions.remove(targetSession.id)
+		const target = resolveTargetSession(session, sessionId, 'admin', 'Access denied: revoking other sessions requires admin capability')
+		db.sessions.remove(target.id)
 		return {
 			revoked: true,
-			sessionId: targetSession.id,
+			sessionId: target.id,
 			isCurrent: false,
 			message: 'Session revoked.'
 		}
