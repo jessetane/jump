@@ -7,11 +7,11 @@
 		{{HEAD_META}}
 		<link rel="stylesheet" href="/style.css">
 		<style>
-			.admin-section {
+			.cap-section {
 				margin-bottom: 1.5rem;
 			}
 
-			.admin-label {
+			.cap-label {
 				display: flex;
 				align-items: center;
 				gap: 8px;
@@ -21,17 +21,21 @@
 				color: #333;
 			}
 
-			.admin-label:has(input:disabled) {
+			.cap-label:has(input:disabled) {
 				opacity: 0.55;
 				cursor: default;
 			}
 
-			.admin-hint {
+			.cap-hint {
 				font-size: 0.75rem;
 				color: #777;
 				margin-top: 0.25rem;
 				margin-left: 21px;
 				line-height: 1.4;
+			}
+
+			.cap-hint + .cap-label {
+				margin-top: 0.75rem;
 			}
 
 			button[type=submit] {
@@ -49,17 +53,17 @@
 					<label for="session_name">Session Name (optional)</label>
 					<input type="text" name="session_name" id="session_name" placeholder="e.g. Coding Agent, Chef Assistant">
 				</div>
-				<div class="admin-section" id="admin-group">
-					<label class="admin-label">
+				<div class="cap-section" id="capabilities-group">
+					<label class="cap-label">
 						<input type="checkbox" name="capabilities" id="cap-audit" value="audit">
 						<span>Audit (read-only sessions, apps, and logs)</span>
 					</label>
-					<div class="admin-hint">Inspect active sessions, connected apps, and usage logs without modifying apps or policies.</div>
-					<label class="admin-label" style="margin-top: 0.75rem;">
+					<div class="cap-hint">Inspect active sessions, connected apps, and usage logs without modifying apps or policies.</div>
+					<label class="cap-label">
 						<input type="checkbox" name="capabilities" id="cap-admin" value="admin">
 						<span>Admin (full control)</span>
 					</label>
-					<div class="admin-hint">Manage sessions, connect upstream apps, share access, and configure routing policies. Leave unchecked for restricted or untrusted agents.</div>
+					<div class="cap-hint">Manage sessions, connect upstream apps, share access, and configure routing policies. Leave unchecked for restricted or untrusted agents.</div>
 				</div>
 				<div class="form-group" id="token-group" style="display: none;">
 					<label for="token">Admin Bearer Token</label>
@@ -86,7 +90,7 @@
 				const subEl = document.getElementById('page-subtitle')
 				if (linkMode) {
 					document.getElementById('session-name-group').style.display = 'none'
-					document.getElementById('admin-group').style.display = 'none'
+					document.getElementById('capabilities-group').style.display = 'none'
 					const prefix = initData.mergeMode ? 'Merge sign-in with ' : 'Link sign-in to '
 					subEl.textContent = initData.linkAccount ? `${prefix}${initData.linkAccount}` : 'Link sign-in provider'
 				} else if (clientName) {
