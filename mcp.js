@@ -151,8 +151,9 @@ function buildProviderTool (providerName, providerLinks = [], { admin = false, b
 	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
 	const multi = providerLinks.length > 1
-	const httpHint = admin && base
-		? ` Direct HTTP proxy (code mode / scripts): pass the same url after ${base}/api/${id}/ with a scoped Bearer token from admin create_session${multi ? ' and X-Upstream-App: <id>' : ''}.`
+	const extra = `${multi ? ' and X-Upstream-App: <id>' : ''}${admin ? ' (mint via admin create_session)' : ''}`
+	const httpHint = base
+		? ` Direct HTTP (code mode): ${base}/api/${id}/<url> with Authorization: Bearer <token>${extra}.`
 		: ''
 	return {
 		name: `${id}_api`,
@@ -296,10 +297,10 @@ function getAvailableTools (session, base) {
 
 function buildServerInstructions (session, base) {
 	const lines = [
-		`Proxies upstream APIs with server-held credentials under this session's linked apps and policies. Use <provider>_api for single calls; for scripts (code mode) with a bearer token, ${base}/api/<provider>/* forwards the same target url directly ("Authorization: Bearer <token>", plus "X-Upstream-App: <id>" when multiple apps are linked).`
+		`Proxies upstream APIs with server-held credentials and session policies. Use <provider>_api for quick calls; prefer direct HTTP scripts (code mode) via ${base}/api/<provider>/<url> for loops, joins, binary/MIME payloads, or large responses, sending Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider).`
 	]
 	if (session.admin) {
-		lines.push('Use admin to manage sessions, apps, shares, and policies; prefer minting scoped (admin: false) tokens via create_session with minimal linkAppIds and policy rules, passing ttl for temporary scripts or subagents.')
+		lines.push('Use admin for sessions, apps, shares, and policies; for script tokens, mint an admin: false session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
 	}
 	return lines.join(' ')
 }
