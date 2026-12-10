@@ -27,10 +27,10 @@ const CONTROL_ACTIONS = Object.assign(Object.create(null), {
 	list_sessions: { cap: null, handle: api.auth.listSessions, props: [] },
 	get_session: { cap: null, handle: api.auth.getSession, props: ['sessionId'] },
 	create_session: { cap: null, handle: api.auth.createSession, props: ['name', 'linkAppIds', 'policy', 'ttl', 'capabilities'] },
+	update_session: { cap: null, handle: api.auth.updateSession, props: ['sessionId', 'name', 'capabilities', 'rotateToken'] },
 	revoke_session: { cap: null, handle: api.auth.revokeSession, props: ['sessionId'] },
+	list_logs: { cap: null, handle: api.proxy.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
 	list_apps: { cap: 'audit', handle: api.apps.list, props: [] },
-	list_logs: { cap: 'audit', handle: api.proxy.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
-	update_session: { cap: 'admin', handle: api.auth.updateSession, props: ['sessionId', 'name', 'capabilities', 'rotateToken'] },
 	connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'link'] },
 	disconnect_app: { cap: 'admin', handle: api.apps.disconnect, props: ['appId', 'revoke'] },
 	update_app: { cap: 'admin', handle: api.apps.update, props: ['appId', 'name', 'baseUrl', 'credentials', 'policy'] },
@@ -116,7 +116,7 @@ function buildControlTool (session) {
 				: 'List of linked app IDs from this session to expose to the child session when action is create_session.'
 		},
 		loginId: { type: 'string', description: 'Target login key ID (optional for unlink_login).' },
-		name: { type: 'string', description: isAdmin ? 'Human-readable label for a session or upstream app.' : 'Human-readable label for a child session.' },
+		name: { type: 'string', description: isAdmin ? 'Human-readable label for a session or upstream app.' : 'Human-readable label for a session.' },
 		account: { type: 'string', description: 'Login key account or recipient user account identifier (e.g. email, username, or "provider:account").' },
 		baseUrl: { type: 'string', description: 'Optional upstream base URL for custom or static-credential apps in connect_app and update_app (e.g. "https://api.stripe.com").' },
 		credentials: {

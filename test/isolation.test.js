@@ -19,7 +19,7 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 	const workerControl = workerToolList.find(t => t.name === 'control')
 	assert.ok(adminControl.inputSchema.properties.action.enum.includes('update_app'))
 	assert.ok(adminControl.inputSchema.properties.action.enum.includes('list_logs'))
-	assert.deepEqual(workerControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'revoke_session'])
+	assert.deepEqual(workerControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'update_session', 'revoke_session', 'list_logs'])
 	assert.equal(workerControl.inputSchema.properties.capabilities, undefined)
 	const workerListed = JSON.parse((await mcp(worker.token, 'control', { action: 'list_sessions' })).content[0].text).sessions
 	assert.deepEqual(workerListed.map(s => s.id), [worker.id])
@@ -44,7 +44,7 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 	const auditor = db.sessions.create({ userId: user.id, capabilities: ['audit'] })
 	const auditTools = (await req('POST', '/mcp', { token: auditor.token, body: { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} } })).data.result.tools
 	const auditControl = auditTools.find(t => t.name === 'control')
-	assert.deepEqual(auditControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'revoke_session', 'list_apps', 'list_logs'])
+	assert.deepEqual(auditControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'update_session', 'revoke_session', 'list_logs', 'list_apps'])
 	assert.deepEqual(auditControl.inputSchema.properties.capabilities.items.enum, ['audit'])
 	assert.ok(JSON.parse((await mcp(auditor.token, 'control', { action: 'list_sessions' })).content[0].text).sessions.some(s => s.id === admin.id))
 	assert.equal((await mcp(auditor.token, 'control', { action: 'get_session', sessionId: admin.id })).isError, undefined)
