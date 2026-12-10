@@ -1,8 +1,8 @@
 # jump
-MCP proxy for HTTP APIs.
+MCP & HTTP proxy for agents.
 
 ## Why
-Giving agents access to APIs usually means installing or writing bespoke scripts or MCP servers, burning context on dozens of incomplete tool schemas and embedding raw API keys or OAuth tokens. Models already speak HTTP: `jump` turns any HTTP API into an MCP tool on the fly without wrapper code, handing out revocable, policy-scoped access to trusted or untrusted agents, scripts, and teammates without ever exposing upstream credentials.
+Giving agents access to APIs usually means installing or writing bespoke scripts or MCP servers, burning context on dozens of incomplete tool schemas and embedding raw API keys or OAuth tokens. Models already speak HTTP: `jump` turns any HTTP API into an MCP tool on the fly without wrapper code, handing out revocable, policy-scoped access to trusted or untrusted agents, scripts, and teammates without exposing upstream credentials.
 
 ## How
 
@@ -172,15 +172,15 @@ POST   /api/logins                              # link sign-in provider (admin)
 DELETE /api/logins/:id                          # unlink sign-in provider (admin)
 
 # Sessions
-GET    /api/sessions                            # list sessions (admin)
-POST   /api/sessions                            # create session (admin)
+GET    /api/sessions                            # list sessions
+POST   /api/sessions                            # create session
 DELETE /api/sessions?allOthers=true             # revoke all other sessions (admin)
 GET    /api/sessions/:id                        # get session
 PATCH  /api/sessions/:id                        # update session
 DELETE /api/sessions/:id                        # revoke session
 
 # Apps, Links & Shares
-GET    /api/apps                                # list connected apps (admin)
+GET    /api/apps                                # list connected apps (audit)
 POST   /api/apps                                # connect app (admin)
 PATCH  /api/apps/:id                            # update app (admin)
 DELETE /api/apps/:id                            # disconnect app (admin)
@@ -199,8 +199,8 @@ ALL    /api/:provider/*                         # streaming http proxy
 ## Security
 
 * **Storage** - Session tokens and auth codes are stored as SHA-256 digests; upstream credentials are encrypted at rest with AES-256-GCM (per-write HKDF-SHA256). Keys load from `$CREDENTIALS_DIRECTORY/jump.key`, `ENCRYPTION_KEY`, or `<DB_PATH>.key` (`0600`), with rotation via `.old` or `<new>,<old>`.
-* **Auth & isolation** - Client sign-in uses OAuth 2.1 with S256 PKCE, `ALLOWED_REDIRECT_DOMAINS`, optional `OAUTH_PROVIDERS` role filtering (`auth` / `app`), and `SSO_DOMAINS` IdP pinning. Non-admin sessions are restricted to their linked tools and cannot inspect or manage other sessions, apps, or policies.
-* **Upstream proxy** - Credentials are redacted from responses and logs and stripped across cross-origin redirects. Every hop blocks private/metadata IPs at DNS resolution, and app, share, and session policies are each enforced independently.
+* **Auth & isolation** - Client sign-in uses OAuth 2.1 with S256 PKCE, `ALLOWED_REDIRECT_DOMAINS`, optional `OAUTH_PROVIDERS` role filtering (`auth` / `app`), and `SSO_DOMAINS` IdP pinning. Default sessions are restricted to their linked tools and can only mint narrower child sessions (subset of apps, inherited ceilings, capped TTL); `audit` grants read-only inspection across sessions, apps, and logs, and `admin` grants full control.
+* **Upstream proxy** - Credentials are redacted from responses and logs and stripped across cross-origin redirects. Every hop blocks private/metadata IPs at DNS resolution, and app, share, parent ceiling, and session policies are each enforced independently.
 * **Deployment** - Binds to `127.0.0.1` by default and derives public URLs from `APP_URL` (or `Host` / loopback `X-Forwarded-*`). In production, set `APP_URL` or run behind a local reverse proxy that overwrites those headers, and supply the encryption key via systemd credentials or `ENCRYPTION_KEY`.
 
 ## Test
