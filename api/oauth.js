@@ -252,8 +252,14 @@ function prepareAuthorize (query) {
 	}
 }
 
+function defaultSessionName (capabilities = []) {
+	if (capabilities.includes('admin')) return 'Admin Session'
+	if (capabilities.includes('audit')) return 'Audit Session'
+	return 'Default Session'
+}
+
 function completeLogin ({ user, clientId, clientRedirectUri, clientState, codeChallenge, codeChallengeMethod, name: rawName, capabilities = [], ip, ua, appIds = [] }) {
-	const name = rawName || (capabilities.includes('admin') ? 'Admin Session' : capabilities.includes('audit') ? 'Audit Session' : 'Default Session')
+	const name = rawName || defaultSessionName(capabilities)
 	if (clientRedirectUri) {
 		const authCode = db.states.createAuthCode({
 			userId: user.id,
@@ -429,13 +435,13 @@ function getVerifyContext (code) {
 	const userApps = common.listUserApps(existingUser.id)
 	const linkedTargetIds = targetSession ? new Set(db.links.listBySessionId(targetSession.id).map(l => l.targetId)) : null
 	const newIds = targetSession ? new Set(state.newAppIds || []) : null
+	const isAdmin = hasCapability(state, 'admin')
 	const apps = userApps.map(app => {
 		const provider = getProvider(app.provider)
 		const account = app.type === 'share' ? (app.appAccount || '') : (app.account || '')
 		const scopeSummary = summarizeScopes(app.scopes, provider?.services)
 		const baseName = app.name || provider?.name || `${app.provider} app`
 		const label = scopeSummary ? `${baseName} · ${scopeSummary}` : baseName
-		const isAdmin = hasCapability(state, 'admin')
 		const checked = targetSession
 			? (linkedTargetIds.has(app.id) || (isAdmin && newIds.has(app.id)))
 			: isAdmin
@@ -658,7 +664,7 @@ function exchangeToken (params = {}, { ip, ua } = {}) {
 	const withRefresh = !authCode.clientId?.startsWith('client_bearer_')
 	const session = db.sessions.create({
 		userId: user.id,
-		name: authCode.name || (hasCapability(authCode, 'admin') ? 'Admin Session' : hasCapability(authCode, 'audit') ? 'Audit Session' : 'Default Session'),
+		name: authCode.name || defaultSessionName(authCode.capabilities),
 		refreshToken: withRefresh ? randomUUID() : null,
 		expiresAt: withRefresh ? Date.now() + 3600 * 1000 : null,
 		capabilities: authCode.capabilities,
