@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { sqlite, transaction } from './index.js'
+import { sqlite } from './index.js'
 import { userAccountSql } from './users.js'
 import { hashSecret } from '../crypto.js'
 
@@ -38,6 +38,7 @@ const CREATE_SESSIONS_SQL = `
 		FOREIGN KEY(parent_id) REFERENCES sessions(id) ON DELETE CASCADE
 	);
 	CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+	CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id);
 	CREATE INDEX IF NOT EXISTS idx_sessions_refresh ON sessions(refresh_hash);
 	CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated);
 `
@@ -86,24 +87,6 @@ function format (row) {
 
 function init () {
 	sqlite.exec(CREATE_SESSIONS_SQL)
-	const cols = sqlite.prepare("PRAGMA table_info('sessions')").all().map(c => c.name)
-	if (!cols.includes('parent_id')) {
-		sqlite.exec('ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id) ON DELETE CASCADE')
-	}
-	if (!cols.includes('capabilities') || cols.includes('admin')) {
-		transaction(() => {
-			if (!cols.includes('capabilities')) {
-				sqlite.exec("ALTER TABLE sessions ADD COLUMN capabilities TEXT NOT NULL DEFAULT '[]'")
-				if (cols.includes('admin')) {
-					sqlite.exec(`UPDATE sessions SET capabilities = '["admin"]' WHERE admin = 1`)
-				}
-			}
-			if (cols.includes('admin')) {
-				sqlite.exec('ALTER TABLE sessions DROP COLUMN admin')
-			}
-		})
-	}
-	sqlite.exec('CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)')
 }
 
 function create (opts = {}) {

@@ -91,10 +91,6 @@ function formatLink (row) {
 
 function init () {
 	sqlite.exec(CREATE_LINKS_SQL)
-	const cols = sqlite.prepare("PRAGMA table_info('links')").all().map(c => c.name)
-	if (!cols.includes('ceilings')) {
-		sqlite.exec('ALTER TABLE links ADD COLUMN ceilings TEXT')
-	}
 }
 
 function create (opts = {}) {
