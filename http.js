@@ -376,7 +376,10 @@ function handleAuthorize (req, res, query) {
 
 async function handleAuthorizeConsent (req, res) {
 	const params = await readFormParams(req)
-	sendLoginResult(req, res, api.oauth.submitAuthorizeConsent(searchParamsToObject(params), {
+	sendLoginResult(req, res, api.oauth.submitAuthorizeConsent({
+		...searchParamsToObject(params),
+		capabilities: params.getAll('capabilities')
+	}, {
 		base: getBaseUrl(req),
 		ip: getClientIp(req),
 		ua: req.headers['user-agent'] || null
