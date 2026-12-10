@@ -119,7 +119,7 @@ test('socket-pinned single-lookup DNS resolution blocks private answers and defe
 				},
 				onDial: ip => dialedIps.push(ip)
 			}, async () => {
-				const { user, session } = createTestSession({ account: 'dns-ssrf@example.com', admin: true, withApp: false })
+				const { user, session } = createTestSession({ account: 'dns-ssrf@example.com', capabilities: ['admin'], withApp: false })
 				for (const [idx, host] of Object.keys(dnsFixtures).filter(h => h !== 'public.example.test').entries()) {
 					const provider = `ssrf_${idx}`
 					const app = db.apps.create({ userId: user.id, provider, type: 'static', baseUrl: `https://${host}:${tlsPort}`, credentials: { headers: { authorization: 'Bearer sk' } } })
@@ -292,7 +292,7 @@ test('upstream redirects validate targets, strip headers/query secrets cross-ori
 			res.end()
 		}, async ({ url: apiUrl, port }) => {
 			apiPort = port
-			const { user, session } = createTestSession({ account: 'redirects@example.com', admin: true, withApp: false })
+			const { user, session } = createTestSession({ account: 'redirects@example.com', capabilities: ['admin'], withApp: false })
 			const ghApp = db.apps.create({
 				userId: user.id,
 				provider: 'github',
@@ -524,7 +524,7 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 		res.end(JSON.stringify({ method: upReq.method }))
 	}, async ({ url: upstreamUrl }) => {
 		await withEnv({ MAX_FILE_SIZE_MB: '1' }, async () => {
-			const { user, session } = createTestSession({ account: 'stream@example.com', admin: true, withApp: false })
+			const { user, session } = createTestSession({ account: 'stream@example.com', capabilities: ['admin'], withApp: false })
 			const app = db.apps.create({ userId: user.id, provider: 'comp', type: 'static', baseUrl: upstreamUrl, credentials: { headers: { authorization: 'Bearer sk_comp' } } })
 			db.links.create({ sessionId: session.id, appId: app.id })
 			assert.deepEqual(JSON.parse((await mcp(session.token, 'comp_api', { url: '/gzip', headers: { 'accept-encoding': 'bogus' } })).content[0].text), { ok: 'gz' })
@@ -757,7 +757,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 			res.end(JSON.stringify({ ok: true, url: upReq.url, auth: upReq.headers.authorization || null, body: captured.at(-1).body }))
 		})
 	}, async ({ url: upstreamUrl }) => {
-		const { user, session } = createTestSession({ account: 'creds-proxy@example.com', admin: true, withApp: false })
+		const { user, session } = createTestSession({ account: 'creds-proxy@example.com', capabilities: ['admin'], withApp: false })
 		const basicApp = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'mailgun', credentials: { basic: 'api:key-mg' }, baseUrl: upstreamUrl })).content[0].text).app
 		await mcp(session.token, 'control', { action: 'link_app', sessionId: session.id, appId: basicApp.id })
 		await mcp(session.token, 'mailgun_api', {
@@ -909,7 +909,7 @@ test('aborted streams fail immediately when destroyed before sendUpstreamHop or 
 	destroyedRaw.destroy()
 	await assert.rejects(() => utilMod.getRawBody(destroyedRaw), err => err.status === 400 && err.message === 'Request stream closed prematurely')
 	await withEnv({ GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsec', UPSTREAM_TIMEOUT_MS: '5000' }, async () => {
-		const { user, session } = createTestSession({ account: 'abort-refresh@example.com', admin: true, withApp: false })
+		const { user, session } = createTestSession({ account: 'abort-refresh@example.com', capabilities: ['admin'], withApp: false })
 		const gApp = db.apps.create({ userId: user.id, provider: 'google', type: 'oauth', account: 'abort-refresh@example.com', expiresAt: Date.now() - 60000, credentials: { accessToken: 'stale_tok', refreshToken: 'ref_tok' } })
 		db.links.create({ sessionId: session.id, appId: gApp.id })
 		let releaseRefresh
@@ -964,8 +964,8 @@ test('upstream 4xx/5xx error echoes redact injected query and header secrets fro
 		const sigTok = decodeURIComponent(rawCookie.match(/sig=([^;]+)/)?.[1] || '')
 		upstreamRes.end(JSON.stringify({ error: `Bad request for https://upstream.test${r.url} (hdr=${r.headers['x-secret-hdr'] || ''}, cookie=${rawCookie}, tok=${quotedTok}, sig=${sigTok})` }))
 	}, async ({ url: upstreamUrl }) => {
-		const { session: ownerSess } = createTestSession({ account: 'leak-owner@example.com', admin: true, withApp: false })
-		const { user: recipient, session: recipientSess } = createTestSession({ account: 'leak-recipient@example.com', admin: true, withApp: false })
+		const { session: ownerSess } = createTestSession({ account: 'leak-owner@example.com', capabilities: ['admin'], withApp: false })
+		const { user: recipient, session: recipientSess } = createTestSession({ account: 'leak-recipient@example.com', capabilities: ['admin'], withApp: false })
 		const app = db.apps.create({
 			userId: ownerSess.userId,
 			provider: 'secret_echo',
@@ -1031,7 +1031,7 @@ test('upstream trace headers are captured in audit logs across buffered, streami
 		upstreamRes.setHeader('content-type', 'application/json')
 		upstreamRes.end(JSON.stringify({ ok: true }))
 	}, async ({ url: upstreamUrl }) => {
-		const { user, session } = createTestSession({ account: 'trace-id@example.com', admin: true, withApp: false })
+		const { user, session } = createTestSession({ account: 'trace-id@example.com', capabilities: ['admin'], withApp: false })
 		const app = db.apps.create({
 			userId: user.id,
 			provider: 'trace_prov',
@@ -1060,7 +1060,7 @@ test('upstream trace headers are captured in audit logs across buffered, streami
 		upstreamRes.setHeader('content-type', 'application/json')
 		upstreamRes.end(JSON.stringify({ login: 'octocat' }))
 	}, async ({ url: upstreamUrl }) => {
-		const { user, session } = createTestSession({ account: 'gh-trace@example.com', admin: true, withApp: false })
+		const { user, session } = createTestSession({ account: 'gh-trace@example.com', capabilities: ['admin'], withApp: false })
 		const ghApp = db.apps.create({
 			userId: user.id,
 			provider: 'github',
@@ -1121,7 +1121,7 @@ test('provider defaultHeaders apply Accept JSON by default for quickbooks while 
 		upstreamRes.setHeader('content-type', r.headers.accept === 'application/pdf' ? 'application/pdf' : 'application/json')
 		upstreamRes.end(r.headers.accept === 'application/pdf' ? 'PDF_BYTES' : JSON.stringify({ ok: true }))
 	}, async ({ url: upstreamUrl }) => {
-		const { user, session } = createTestSession({ account: 'qb-proxy@example.com', admin: true, withApp: false })
+		const { user, session } = createTestSession({ account: 'qb-proxy@example.com', capabilities: ['admin'], withApp: false })
 		const qbApp = db.apps.create({
 			userId: user.id,
 			provider: 'quickbooks',
@@ -1174,7 +1174,7 @@ test('MCP requests with non-empty string body require explicit Content-Type head
 			upstreamRes.end(JSON.stringify({ ok: true }))
 		})
 	}, async ({ url: upstreamUrl }) => {
-		const { user, session } = createTestSession({ account: 'str-body@example.com', admin: true, withApp: false })
+		const { user, session } = createTestSession({ account: 'str-body@example.com', capabilities: ['admin'], withApp: false })
 		const app = db.apps.create({
 			userId: user.id,
 			provider: 'github',

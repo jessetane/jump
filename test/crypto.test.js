@@ -42,7 +42,7 @@ test('encryption at rest uses AES-256-GCM with per-write salt and strict AAD con
 	assert.equal(db.sqlite.prepare('PRAGMA secure_delete').get().secure_delete, 1)
 	assert.equal(fs.existsSync(`${testDbPath}.key`), true)
 	assert.equal(fs.statSync(`${testDbPath}.key`).mode & 0o777, 0o600)
-	const { user, session } = createTestSession({ account: 'crypto-owner@example.com', admin: true })
+	const { user, session } = createTestSession({ account: 'crypto-owner@example.com', capabilities: ['admin'] })
 	const stripeApp = db.apps.create({
 		userId: user.id,
 		provider: 'stripe',
@@ -100,7 +100,7 @@ test('encryption at rest uses AES-256-GCM with per-write salt and strict AAD con
 })
 
 test('session tokens, refresh tokens, and ephemeral oauth codes/states are hashed at rest and masked on read', async () => {
-	const { session, app } = createTestSession({ account: 'hash-check@example.com', admin: true })
+	const { session, app } = createTestSession({ account: 'hash-check@example.com', capabilities: ['admin'] })
 	assert.match(cryptoMod.hashSecret(session.token), /^[0-9a-f]{64}$/)
 	const rawSession = db.sqlite.prepare('SELECT token_hash FROM sessions WHERE id = ?').get(session.id)
 	assert.equal(rawSession.token_hash, cryptoMod.hashSecret(session.token))
@@ -240,7 +240,7 @@ test('encryption key sources, rotation across restarts, and VACUUM scrubbing of 
 })
 
 test('stdout access and mcp logs omit query strings, credentials, and request bodies', async () => {
-	const { session } = createTestSession({ account: 'log-redaction@example.com', admin: true })
+	const { session } = createTestSession({ account: 'log-redaction@example.com', capabilities: ['admin'] })
 	const origLog = console.log
 	const lines = []
 	console.log = (...args) => lines.push(args.map(String).join(' '))

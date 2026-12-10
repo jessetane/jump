@@ -18,7 +18,7 @@ test('provider-specific hooks: google and github buildAuthUrl, extractAccount, a
 		assert.equal(ghAuthUrl.searchParams.get('login'), 'octocat')
 		assert.deepEqual(ghAuthUrl.searchParams.get('scope').split(' '), ['read:user', 'repo', 'admin:org', 'workflow'])
 	})
-	const { session } = createTestSession({ account: 'provider-hooks@example.com', admin: true })
+	const { session } = createTestSession({ account: 'provider-hooks@example.com', capabilities: ['admin'] })
 	const googleApp = db.apps.create({ userId: session.userId, provider: 'google', type: 'oauth', account: 'provider-hooks@example.com', credentials: { accessToken: 'ya29.rev', refreshToken: '1//rev' } })
 	const ghApp = db.apps.create({ userId: session.userId, provider: 'github', type: 'oauth', account: 'octo', credentials: { accessToken: 'gho_rev' } })
 	let googleRevokeReq = null

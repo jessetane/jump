@@ -87,7 +87,7 @@ test('HTTP security headers, malformed URL 400, OPTIONS CORS, and 404 routing', 
 })
 
 test('MCP JSON-RPC framing, method guards, and internal error masking', async () => {
-	const { session } = createTestSession({ account: 'mcp-rpc@example.com', admin: true })
+	const { session } = createTestSession({ account: 'mcp-rpc@example.com', capabilities: ['admin'] })
 	assert.equal((await req('GET', '/mcp', { token: session.token })).status, 405)
 	assert.equal((await req('POST', '/mcp', { token: session.token, headers: { 'content-type': 'application/json' }, body: '{"bad' })).data.error.code, -32700)
 	for (const badRpc of ['null', '123', '"str"', '[]', '{"jsonrpc":"2.0","id":42}']) {
@@ -159,7 +159,7 @@ test('MCP JSON-RPC framing, method guards, and internal error masking', async ()
 })
 
 test('canonical REST contract rejects method/payload smuggling, trailing slashes, reserved subpaths, and bad encoding', async () => {
-	const { session, app } = createTestSession({ account: 'rest-contract@example.com', admin: true })
+	const { session, app } = createTestSession({ account: 'rest-contract@example.com', capabilities: ['admin'] })
 	assert.equal((await req('GET', '/api/whoami')).data.authenticated, false)
 	assert.equal((await req('GET', '/api/sessions')).status, 401)
 	assert.equal((await req('DELETE', '/api/sessions?allOthers=true')).status, 401)
@@ -217,7 +217,7 @@ test('canonical REST contract rejects method/payload smuggling, trailing slashes
 })
 
 test('strict input validation parity, requireBoolean, invalid credential rejection, and log retention pruning', async () => {
-	const { user, session, app } = createTestSession({ account: 'validation@example.com', admin: true })
+	const { user, session, app } = createTestSession({ account: 'validation@example.com', capabilities: ['admin'] })
 	const target = db.sessions.create({ userId: user.id, capabilities: ['admin'] })
 	assert.deepEqual((await req('PATCH', `/api/sessions/${target.id}`, { token: session.token, body: { capabilities: [] } })).data.session.capabilities, [])
 	assert.equal((await req('PATCH', `/api/sessions/${target.id}`, { token: session.token, body: { capabilities: ['bogus'] } })).status, 400)

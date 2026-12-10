@@ -72,7 +72,7 @@ test('non-admin privilege attenuation enforces monotonic policy ceilings, app su
 		res.writeHead(200, { 'content-type': 'application/json' })
 		res.end(JSON.stringify({ method: upReq.method, url: upReq.url }))
 	}, async ({ url: upstreamUrl }) => {
-		const owner = createTestSession({ account: 'attenuate@example.com', admin: true })
+		const owner = createTestSession({ account: 'attenuate@example.com', capabilities: ['admin'] })
 		const stripeApp = JSON.parse((await mcp(owner.session.token, 'control', {
 			action: 'connect_app',
 			provider: 'stripe',
@@ -156,8 +156,8 @@ test('non-admin privilege attenuation enforces monotonic policy ceilings, app su
 })
 
 test('cross-tenant isolation blocks access to other users sessions, apps, links, and shares', async () => {
-	const tenantA = createTestSession({ account: 'tenant-a@example.com', admin: true })
-	const tenantB = createTestSession({ account: 'tenant-b@example.com', admin: true })
+	const tenantA = createTestSession({ account: 'tenant-a@example.com', capabilities: ['admin'] })
+	const tenantB = createTestSession({ account: 'tenant-b@example.com', capabilities: ['admin'] })
 	const childA = JSON.parse((await mcp(tenantA.session.token, 'control', { action: 'create_session', name: 'Worker A', linkAppIds: [tenantA.app.id] })).content[0].text).session
 	assert.equal((await mcp(tenantB.session.token, 'control', { action: 'get_session', sessionId: tenantA.session.id })).isError, true)
 	assert.equal((await mcp(tenantB.session.token, 'control', { action: 'unlink_app', sessionId: childA.id, appId: tenantA.app.id })).isError, true)
@@ -173,7 +173,7 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		res.writeHead(200, { 'content-type': 'application/json' })
 		res.end(JSON.stringify({ ok: true, path: upReq.url }))
 	}, async ({ url: upstreamUrl }) => {
-		const sarah = createTestSession({ account: 'sarah-share@acme.com', admin: true, withApp: false })
+		const sarah = createTestSession({ account: 'sarah-share@acme.com', capabilities: ['admin'], withApp: false })
 		const sarahApp = JSON.parse((await mcp(sarah.session.token, 'control', {
 			action: 'connect_app',
 			provider: 'stripe',
@@ -205,7 +205,9 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 			{ action: 'share_app', appId: shareRes.shareId, account: 'eve@acme.com' },
 			{ action: 'connect_app', appId: shareRes.shareId }
 		]) {
-			assert.equal((await mcp(danAdmin.token, 'admin', forbidden)).isError, true, `Recipient must not perform ${forbidden.action} on shared app`)
+			const res = await mcp(danAdmin.token, 'control', forbidden)
+			assert.equal(res.isError, true, `Recipient must not perform ${forbidden.action} on shared app`)
+			assert.match(res.content[0].text, /App not found/)
 		}
 		const danAgent = JSON.parse((await mcp(danAdmin.token, 'control', {
 			action: 'create_session',
@@ -223,6 +225,11 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/customers/c1' })).isError, undefined)
 		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/invoices/i1', method: 'POST' })).isError, true, 'Owner ceiling denies POST even if session allows it')
 		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/invoices/i1', method: 'GET' })).isError, true, 'Session policy denies GET /invoices even if owner ceiling allows it')
+		const ownerIdProbe = await mcp(danAgent.token, 'control', { action: 'create_session', linkAppIds: [sarahApp.id] })
+		assert.equal(ownerIdProbe.isError, true, 'Shared app recipient must not mint child session via owner appId')
+		assert.match(ownerIdProbe.content[0].text, /not linked to this session/)
+		const badLinkId = await req('POST', '/api/sessions', { token: danAgent.token, body: { linkAppIds: [123] } })
+		assert.equal(badLinkId.status, 400)
 		const danLogs = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_logs' })).content[0].text).logs
 		assert.ok(danLogs.every(l => l.appId === shareRes.shareId), 'Recipient logs expose shareId and never owner appId')
 		assert.equal(JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_logs', appId: sarahApp.id })).content[0].text).logs.length, 0)
@@ -336,7 +343,7 @@ test('SSO_DOMAINS pinning prevents wrong-IdP login/linking, claim hijacking, and
 			gEmail = 'bob@corp.com'
 			const linkPinnedOntoOther = db.states.createState({ mode: 'auth', sessionId: contractorAdmin.id, provider: 'google' })
 			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${linkPinnedOntoOther}`)).status, 403)
-			const appOwner = createTestSession({ account: 'flex@example.com', admin: true, withApp: false })
+			const appOwner = createTestSession({ account: 'flex@example.com', capabilities: ['admin'], withApp: false })
 			const flexApp = db.apps.create({ userId: appOwner.user.id, provider: 'stripe', type: 'static', baseUrl: 'https://api.stripe.com', credentials: { headers: { authorization: 'Bearer sk' } } })
 			const unscopedPending = db.shares.upsert({ userId: null, account: 'member@partner.io', authProvider: null, appId: flexApp.id })
 			gEmail = 'member@partner.io'
@@ -357,13 +364,13 @@ test('SSO_DOMAINS pinning prevents wrong-IdP login/linking, claim hijacking, and
 })
 
 test('login-key lifecycle, lockout guard, verified-email pending claim guard, and atomic mergeUsers under SSO_DOMAINS', async () => {
-	const sole = createTestSession({ account: 'sole-lock@example.com', admin: true })
+	const sole = createTestSession({ account: 'sole-lock@example.com', capabilities: ['admin'] })
 	const soleLogin = db.logins.listByUserId(sole.user.id)[0]
 	assert.equal((await req('DELETE', `/api/logins/${encodeURIComponent(soleLogin.id)}`, { token: sole.session.token })).status, 400, 'Cannot unlink sole remaining login key')
 	const secondLogin = db.logins.upsert({ userId: sole.user.id, provider: 'github', account: 'sole-second-gh' })
 	assert.equal((await req('DELETE', `/api/logins/${encodeURIComponent(secondLogin.id)}`, { token: sole.session.token })).status, 200)
 	assert.equal(db.logins.listByUserId(sole.user.id).length, 1)
-	const shay = createTestSession({ account: 'shay-claim@example.com', admin: true, withApp: false })
+	const shay = createTestSession({ account: 'shay-claim@example.com', capabilities: ['admin'], withApp: false })
 	const shayLogin = db.logins.listByUserId(shay.user.id)[0]
 	assert.equal((await req('DELETE', `/api/logins/${encodeURIComponent(shayLogin.id)}`, { token: sole.session.token })).status, 404, 'Cannot unlink foreign user login')
 	const shayApp = db.apps.create({ userId: shay.user.id, provider: 'stripe', type: 'static', baseUrl: 'https://api.stripe.com', credentials: { headers: { authorization: 'Bearer sk_claim' } } })
@@ -426,7 +433,7 @@ test('login-key lifecycle, lockout guard, verified-email pending claim guard, an
 			assert.equal(mergedApps.some(a => a.type === 'share' && a.name === 'Older Stripe'), false, 'Self-shares cleaned up on merge')
 			assert.ok(db.shares.get(looserShare.id) && !db.shares.get(stricterShare.id))
 			assert.deepEqual(db.links.listBySessionId(olderWorker.id), [], 'Conflicting share link with different policy drops fail-closed on merge')
-			const revOwner = createTestSession({ account: 'rev-owner@example.com', admin: true, withApp: true })
+			const revOwner = createTestSession({ account: 'rev-owner@example.com', capabilities: ['admin'], withApp: true })
 			const earlierUser = db.logins.resolveUser('google', 'earlier-merge@example.com')
 			db.sqlite.prepare('UPDATE users SET created = ? WHERE id = ?').run('2026-01-01T00:00:00.000Z', earlierUser.id)
 			const laterUser = db.logins.resolveUser('github', 'later-merge-gh')
@@ -469,8 +476,8 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		upstreamRes.writeHead(200, { 'content-type': 'application/json' })
 		upstreamRes.end(JSON.stringify({ ok: true }))
 	}, async ({ url: upstreamUrl }) => {
-		const owner = createTestSession({ account: 'app-policy-owner@example.com', admin: true, withApp: false })
-		const recip = createTestSession({ account: 'app-policy-recip@example.com', admin: true, withApp: false })
+		const owner = createTestSession({ account: 'app-policy-owner@example.com', capabilities: ['admin'], withApp: false })
+		const recip = createTestSession({ account: 'app-policy-recip@example.com', capabilities: ['admin'], withApp: false })
 		const appPolicy = [
 			{ action: 'deny', methods: ['DELETE'], description: 'Deletes blocked on app' },
 			{ action: 'deny', methods: ['POST'], body: { dangerous: true }, description: 'Dangerous payload blocked on app' },

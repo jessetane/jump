@@ -112,8 +112,8 @@ test('PKCE authorize validation, CSRF Origin guard, single-use setup codes, and 
 		body: 'provider=google'
 	})
 	assert.equal(crossOrigin.status, 403)
-	const { session: adminSess } = createTestSession({ account: 'oauth-setup@example.com', admin: true })
-	const { session: workerSess, app: nonSelf } = createTestSession({ account: 'oauth-worker@example.com', admin: false })
+	const { session: adminSess } = createTestSession({ account: 'oauth-setup@example.com', capabilities: ['admin'] })
+	const { session: workerSess, app: nonSelf } = createTestSession({ account: 'oauth-worker@example.com' })
 	const expAdmin = db.sessions.create({ userId: adminSess.userId, capabilities: ['admin'], expiresAt: Date.now() - 5000 })
 	for (const badState of [
 		'',
@@ -195,7 +195,7 @@ test('PKCE authorize validation, CSRF Origin guard, single-use setup codes, and 
 })
 
 test('PKCE code exchange, client_id binding, refresh rotation, 60s dedup, /oauth/revoke, and 30-day dormancy pruning', async () => {
-	const { session, app } = createTestSession({ account: 'pkce-refresh@example.com', admin: true })
+	const { session, app } = createTestSession({ account: 'pkce-refresh@example.com', capabilities: ['admin'] })
 	const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 	const challenge = createHash('sha256').update(verifier).digest('base64url')
 	const badCode = db.states.createAuthCode({ userId: session.userId, clientId: 'client_a', clientRedirectUri: 'https://chatgpt.com/callback', codeChallenge: challenge, codeChallengeMethod: 'S256' })
@@ -367,7 +367,7 @@ test('two-step /oauth/verify flow, local token fallback gating, and bootstrapLoc
 		body: new URLSearchParams({ code: verifyCode }).toString()
 	})).status, 400, 'Consumed verify code cannot be replayed')
 	await withEnv({ GITHUB_CLIENT_ID: 'gh-e2e-id', GITHUB_CLIENT_SECRET: 'gh-e2e-sec' }, async () => {
-		const { session: ownerAdmin } = createTestSession({ account: 'e2e-link-owner@example.com', admin: true })
+		const { session: ownerAdmin } = createTestSession({ account: 'e2e-link-owner@example.com', capabilities: ['admin'] })
 		const ghOwner = db.logins.resolveUser('github', 'e2e-gh-user')
 		const ghMergedApp = db.apps.create({ userId: ghOwner.id, provider: 'linear', type: 'static', name: 'GH Merged Linear', credentials: { bearer: 'lin_gh' } })
 		assert.equal((await req('GET', '/oauth/authorize?code=invalid-setup-code')).status, 403)
@@ -403,7 +403,7 @@ test('two-step /oauth/verify flow, local token fallback gating, and bootstrapLoc
 			assert.ok(db.links.listBySessionId(ownerAdmin.id).some(l => l.appId === ghMergedApp.id))
 		})
 	})
-	const { session: gatedAdmin } = createTestSession({ account: 'local-gated@example.com', admin: true })
+	const { session: gatedAdmin } = createTestSession({ account: 'local-gated@example.com', capabilities: ['admin'] })
 	assert.equal((await req('POST', '/oauth/authorize/consent', {
 		headers: { 'content-type': 'application/x-www-form-urlencoded' },
 		body: new URLSearchParams({ token: gatedAdmin.token }).toString()
@@ -420,10 +420,13 @@ test('two-step /oauth/verify flow, local token fallback gating, and bootstrapLoc
 		})).status, 403, 'Non-admin token rejected for local sign-in')
 		const okLocal = await req('POST', '/oauth/authorize/consent', {
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({ token: localAdmin.token, session_name: 'Local Sess', capabilities: 'admin' }).toString()
+			body: new URLSearchParams([['token', localAdmin.token], ['session_name', 'Local Sess'], ['capabilities', 'admin'], ['capabilities', 'audit']]).toString()
 		})
 		assert.equal(okLocal.status, 200)
 		assert.match(okLocal.text, /user:\s*localhost/)
+		const createdLocal = db.sessions.listByUserId(localUser.id).find(s => s.name === 'Local Sess')
+		assert.ok(createdLocal?.capabilities.includes('admin'), 'Multi-value capabilities form must preserve admin')
+		assert.ok(createdLocal?.capabilities.includes('audit'), 'Multi-value capabilities form must preserve audit')
 		db.sqlite.exec('DELETE FROM sessions')
 		db.sessions.create({ userId: localUser.id, capabilities: [] })
 		const bootstrapped = bootstrapLocalAdmin()
@@ -433,8 +436,8 @@ test('two-step /oauth/verify flow, local token fallback gating, and bootstrapLoc
 })
 
 test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, revoke, and OAUTH_TIMEOUT_MS', async () => {
-	let { session: adminSess, app } = createTestSession({ account: 'reauth-owner@example.com', admin: true, expiresAt: Date.now() - 1000 })
-	const { session: workerSess } = createTestSession({ account: 'reauth-worker@example.com', admin: false, withApp: false })
+	let { session: adminSess, app } = createTestSession({ account: 'reauth-owner@example.com', capabilities: ['admin'], expiresAt: Date.now() - 1000 })
+	const { session: workerSess } = createTestSession({ account: 'reauth-worker@example.com', withApp: false })
 	app = db.apps.update(app.id, {
 		account: 'reauth-owner@example.com',
 		credentials: { accessToken: 'ya29.old', refreshToken: '1//old-r' },
@@ -695,7 +698,7 @@ test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, 
 })
 
 test('getActiveSession allows in-flight setup/verify for refreshable OAuth sessions past 1h access expiry but rejects expired non-refreshable sessions', async () => {
-	const { user, app } = createTestSession({ account: 'midflow@example.com', admin: true })
+	const { user, app } = createTestSession({ account: 'midflow@example.com', capabilities: ['admin'] })
 	const refreshableSess = db.sessions.create({
 		userId: user.id,
 		capabilities: ['admin'],
@@ -710,7 +713,7 @@ test('getActiveSession allows in-flight setup/verify for refreshable OAuth sessi
 	assert.equal(db.sessions.resolve(refreshableSess.token), null)
 	assert.ok(db.sessions.getActive(refreshableSess.id))
 	assert.equal(db.sessions.getActive(hardExpiredSess.id), null)
-	const verifyRefreshable = db.states.createState({ mode: 'verify', userId: user.id, sessionId: refreshableSess.id, admin: true, newAppIds: [app.id] })
+	const verifyRefreshable = db.states.createState({ mode: 'verify', userId: user.id, sessionId: refreshableSess.id, capabilities: ['admin'], newAppIds: [app.id] })
 	const verifyGet = await req('GET', `/oauth/verify?code=${verifyRefreshable}`)
 	assert.equal(verifyGet.status, 200)
 	const verifyPost = await req('POST', '/oauth/verify', {
@@ -721,7 +724,7 @@ test('getActiveSession allows in-flight setup/verify for refreshable OAuth sessi
 	assert.ok(db.links.listBySessionId(refreshableSess.id).some(l => l.appId === app.id))
 	const setupState = db.states.createState({ mode: 'setup_link', sessionId: refreshableSess.id })
 	assert.equal((await req('GET', `/oauth/authorize?code=${encodeURIComponent(setupState)}`)).status, 200)
-	const verifyHardExpired = db.states.createState({ mode: 'verify', userId: user.id, sessionId: hardExpiredSess.id, admin: true, newAppIds: [app.id] })
+	const verifyHardExpired = db.states.createState({ mode: 'verify', userId: user.id, sessionId: hardExpiredSess.id, capabilities: ['admin'], newAppIds: [app.id] })
 	assert.equal((await req('GET', `/oauth/verify?code=${verifyHardExpired}`)).status, 400)
 	const staleUpdated = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString()
 	db.sqlite.prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(staleUpdated, refreshableSess.id)
@@ -729,7 +732,7 @@ test('getActiveSession allows in-flight setup/verify for refreshable OAuth sessi
 })
 
 test('OAUTH_PROVIDERS separates auth and app roles across authorize, link_login, share_app, connect_app, and callback', async () => {
-	const { session: adminSess } = createTestSession({ account: 'oauth-roles@example.com', admin: true })
+	const { session: adminSess } = createTestSession({ account: 'oauth-roles@example.com', capabilities: ['admin'] })
 	const stripeApp = db.apps.create({
 		userId: adminSess.userId,
 		provider: 'stripe',
@@ -863,7 +866,7 @@ test('OAUTH_PROVIDERS separates auth and app roles across authorize, link_login,
 
 test('static app browser connect flow supports pre-filled metadata, custom providers, OAuth-provider static tokens, JSON credentials, and credential rotation without exposing keys to agents', async () => {
 	const parseInit = html => JSON.parse(html.match(/const initData = (\{[^\n]+\})/)[1])
-	const { session: adminSess } = createTestSession({ account: 'static-ui@example.com', admin: true })
+	const { session: adminSess } = createTestSession({ account: 'static-ui@example.com', capabilities: ['admin'] })
 	const nonAdmin = db.sessions.create({ userId: adminSess.userId, capabilities: [] })
 	const toolsRes = await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })
 	const adminSchema = toolsRes.data.result.tools.find(t => t.name === 'control').inputSchema
@@ -1402,7 +1405,7 @@ test('findSubsumedTokens derives forced subsumed modes generically for Google, G
 })
 
 test('QuickBooks OAuth app connect stores realm baseUrl, uses Basic token auth/refresh/revoke, validates realmId, and rejects login auth', async () => {
-	const { session } = createTestSession({ account: 'qb-owner@example.com', admin: true })
+	const { session } = createTestSession({ account: 'qb-owner@example.com', capabilities: ['admin'] })
 	await withEnv({ QUICKBOOKS_CLIENT_ID: 'qb-cid', QUICKBOOKS_CLIENT_SECRET: 'qb-csec', QUICKBOOKS_ENV: undefined }, async () => {
 		const consentDeny = await req('POST', '/oauth/authorize/consent', {
 			headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },

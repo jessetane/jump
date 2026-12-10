@@ -63,8 +63,7 @@ function createTestSession (opts = {}) {
 	const {
 		account = `user-${randomUUID()}@example.com`,
 		provider = 'google',
-		admin = false,
-		capabilities = admin ? ['admin'] : [],
+		capabilities = [],
 		accessToken = 'ya29.fake-token',
 		refreshToken = '1//fake-refresh',
 		expiresAt = Date.now() + 3600000,
