@@ -28,7 +28,7 @@ const CONTROL_ACTIONS = Object.assign(Object.create(null), {
 	get_session: { cap: null, handle: api.auth.getSession, props: ['sessionId'] },
 	create_session: { cap: null, handle: api.auth.createSession, props: ['name', 'linkAppIds', 'policy', 'ttl', 'capabilities'] },
 	update_session: { cap: null, handle: api.auth.updateSession, props: ['sessionId', 'name', 'capabilities', 'rotateToken'] },
-	revoke_session: { cap: null, handle: api.auth.revokeSession, props: ['sessionId'] },
+	revoke_session: { cap: null, handle: api.auth.revokeSession, props: ['sessionId', 'allOthers'] },
 	list_logs: { cap: null, handle: api.proxy.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
 	list_apps: { cap: 'audit', handle: api.apps.list, props: [] },
 	connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'link'] },
@@ -91,15 +91,17 @@ const POLICY_SCHEMA = {
 function buildControlTool (session) {
 	const isAdmin = hasCapability(session, 'admin')
 	const canAudit = hasCapability(session, 'audit')
+	const grantableCaps = CAPABILITIES.filter(c => hasCapability(session, c))
+	const propAllowed = { allOthers: isAdmin, capabilities: grantableCaps.length > 0 }
 	const allowedActions = []
 	const propNames = new Set()
 	for (const [name, spec] of Object.entries(CONTROL_ACTIONS)) {
 		if (spec.cap && !hasCapability(session, spec.cap)) continue
 		allowedActions.push(name)
-		for (const p of spec.props) propNames.add(p)
+		for (const p of spec.props) {
+			if (propAllowed[p] !== false) propNames.add(p)
+		}
 	}
-	if (isAdmin) propNames.add('allOthers')
-	if (!session?.capabilities?.length) propNames.delete('capabilities')
 	const providerGuides = isAdmin
 		? listOauthProviders('app').filter(p => p.services).map(formatProviderServices).filter(Boolean)
 		: []
@@ -135,8 +137,10 @@ function buildControlTool (session) {
 		policy: POLICY_SCHEMA,
 		capabilities: {
 			type: ['array', 'null'],
-			items: { type: 'string', enum: CAPABILITIES.filter(c => hasCapability(session, c)) },
-			description: 'Optional session capabilities for create_session / update_session (e.g. ["audit"] for read-only logs/apps/sessions, ["admin"] for full control; omit or [] for default worker).'
+			items: { type: 'string', enum: grantableCaps },
+			description: isAdmin
+				? 'Optional session capabilities for create_session / update_session (e.g. ["audit"] for read-only logs/apps/sessions, ["admin"] for full control; omit or [] for default worker).'
+				: 'Optional session capabilities for create_session (e.g. ["audit"] for read-only logs/apps/sessions; omit or [] for default worker).'
 		},
 		ttl: { type: ['number', 'null'], description: 'Optional session lifetime in seconds for create_session (omit or null for no expiry; use a short lifespan for one-off scripts to skip manual revocation).' },
 		rotateToken: { type: 'boolean', description: 'When action is update_session, set to true to rotate and regenerate the session bearer token.' },
