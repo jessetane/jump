@@ -209,9 +209,9 @@ function updateSession (token, opts = {}) {
 }
 
 function revokeSession (token, opts = {}) {
+	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId', 'allOthers'])
 	const { sessionId, allOthers } = opts
-	const session = common.requireSession(token)
 	if (sessionId !== undefined) requireNonEmptyString(sessionId, 'sessionId')
 	const shouldRevokeAllOthers = requireBoolean(allOthers, 'allOthers', false)
 	const isAdmin = hasCapability(session, 'admin')
