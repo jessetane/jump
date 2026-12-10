@@ -160,7 +160,7 @@ test('non-admin privilege attenuation enforces monotonic policy ceilings, app su
 		const promoted = JSON.parse((await mcp(owner.session.token, 'control', { action: 'update_session', sessionId: childNoTtl.id, capabilities: ['admin'] })).content[0].text).session
 		assert.equal(promoted.parentId, undefined, 'promoting delegated child to admin must detach parentId')
 		assert.equal((await mcp(worker.token, 'control', { action: 'revoke_session', sessionId: childNoTtl.id })).isError, true, 'non-admin parent must not revoke promoted admin session')
-		assert.equal(worker.parentId, null, 'admin-minted session must be independent (parentId null)')
+		assert.equal(worker.parentId, undefined, 'admin-minted session must be independent (parentId omitted)')
 		assert.equal((await mcp(owner.session.token, 'control', { action: 'revoke_session' })).isError, undefined)
 		assert.ok(db.sessions.get(worker.id), 'revoking admin session must not kill independent sessions it minted')
 	})

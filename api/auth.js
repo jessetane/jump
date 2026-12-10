@@ -170,7 +170,7 @@ function createSession (token, opts = {}) {
 		created: true,
 		session: {
 			id: newSession.id,
-			parentId: newSession.parentId,
+			...(newSession.parentId ? { parentId: newSession.parentId } : {}),
 			name: newSession.name,
 			capabilities: newSession.capabilities,
 			expiresAt: newSession.expiresAt,
