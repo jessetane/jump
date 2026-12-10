@@ -107,6 +107,16 @@ For headless or embedded installations, pass a bearer token (from `create_sessio
 }
 ```
 
+For local coding agents to run code mode scripts without extra setup turns or token exposure, export a non-admin token as `JUMP_TOKEN` in your shell profile and add a rule to `GEMINI.md`, `CLAUDE.md`, or `AGENTS.md`:
+
+```sh
+# mint via admin({ action: 'create_session', name: 'JUMP_TOKEN', linkAppIds: ['<app_id>'] })
+# link new apps later via link_app on the same sessionId without rotating the token
+export JUMP_TOKEN="<token>"
+```
+
+> For Jump direct HTTP / code mode scripts, use `$JUMP_TOKEN` from the shell environment (without reading or printing it) as the Bearer token instead of minting a session.
+
 ## API
 
 ### MCP
@@ -184,7 +194,7 @@ GET    /api/logs                                # list usage logs (sessionId, ap
 ALL    /api/:provider/*                         # streaming http proxy
 ```
 
-`ALL /api/:provider/*` is the streaming HTTP interface for scripting, code mode, etc. Send `Authorization: Bearer <token>` and append the same relative `url` and query string you would pass to `<provider>_api`. Pass `X-Upstream-App: <id>` (stripped before forwarding) when multiple apps share a provider.
+`ALL /api/:provider/*` is the streaming HTTP interface for scripting, code mode, etc. Send `Authorization: Bearer <token>` (using a session or scoped `create_session` token) and append the same relative or full `url` and query string you would pass to `<provider>_api`. Pass `X-Upstream-App: <id>` (stripped before forwarding) when multiple apps share a provider.
 
 ## Security
 
