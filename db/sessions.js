@@ -35,7 +35,7 @@ const CREATE_SESSIONS_SQL = `
 		created TEXT NOT NULL,
 		updated TEXT NOT NULL,
 		FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-		FOREIGN KEY(parent_id) REFERENCES sessions(id) ON DELETE SET NULL
+		FOREIGN KEY(parent_id) REFERENCES sessions(id) ON DELETE CASCADE
 	);
 	CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 	CREATE INDEX IF NOT EXISTS idx_sessions_refresh ON sessions(refresh_hash);
@@ -88,7 +88,7 @@ function init () {
 	sqlite.exec(CREATE_SESSIONS_SQL)
 	const cols = sqlite.prepare("PRAGMA table_info('sessions')").all().map(c => c.name)
 	if (!cols.includes('parent_id')) {
-		sqlite.exec('ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id) ON DELETE SET NULL')
+		sqlite.exec('ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id) ON DELETE CASCADE')
 	}
 	if (!cols.includes('capabilities') || cols.includes('admin')) {
 		transaction(() => {
@@ -310,9 +310,16 @@ function update (id, { name, capabilities, rotateToken = false } = {}) {
 
 function remove (id) {
 	if (!id) return false
-	recentRefreshes.delete(id)
-	const res = sqlite.prepare('DELETE FROM sessions WHERE id = ?').run(id)
-	return res.changes > 0
+	const ids = sqlite.prepare(`
+		WITH RECURSIVE tree(id) AS (
+			SELECT ?
+			UNION ALL
+			SELECT s.id FROM sessions s JOIN tree t ON s.parent_id = t.id
+		)
+		DELETE FROM sessions WHERE id IN (SELECT id FROM tree) RETURNING id
+	`).all(id)
+	for (const row of ids) recentRefreshes.delete(row.id)
+	return ids.length > 0
 }
 
 function prune (maxAgeMs = DORMANT_MS) {

@@ -146,7 +146,7 @@ function createSession (token, opts = {}) {
 	}
 	const newSession = db.sessions.create({
 		userId: session.userId,
-		parentId: session.id,
+		parentId: isAdmin ? null : session.id,
 		name: cleanName,
 		expiresAt,
 		capabilities: parsedCaps
