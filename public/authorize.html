@@ -122,7 +122,7 @@
 				}
 				const hiddenContainer = document.getElementById('hidden-inputs')
 				for (const [key, value] of Object.entries(params)) {
-					if (key === 'provider' || key === 'token' || key === 'admin' || key === 'capabilities' || key === 'session_name') continue
+					if (key === 'provider' || key === 'token' || key === 'capabilities' || key === 'session_name') continue
 					const input = document.createElement('input')
 					input.type = 'hidden'
 					input.name = key

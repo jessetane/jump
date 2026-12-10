@@ -308,7 +308,7 @@ function redirectToVerifyOrComplete (base, opts) {
 		codeChallenge: opts.codeChallenge,
 		codeChallengeMethod: opts.codeChallengeMethod,
 		name: opts.name,
-		capabilities: opts.capabilities || [],
+		capabilities: opts.capabilities,
 		ip: opts.ip
 	})
 	return { kind: 'redirect', url: `${base}/oauth/verify?code=${verifyCode}` }

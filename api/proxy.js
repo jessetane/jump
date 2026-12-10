@@ -91,7 +91,7 @@ function resolveUpstreamContext (session, provider, rawApp, url, baseHeaders) {
 	for (const [rawPolicy, fallbackMsg] of [
 		[upstreamApp.policy || null, 'Operation not permitted by app policy'],
 		[targetLink.share?.policy || null, 'Operation not permitted by shared app policy'],
-		...(targetLink.ceilings || []).map(p => [p, 'Operation not permitted by parent session policy']),
+		...targetLink.ceilings.map(p => [p, 'Operation not permitted by parent session policy']),
 		[targetLink.policy, 'Operation not permitted by session policy']
 	]) {
 		if (!rawPolicy) continue
