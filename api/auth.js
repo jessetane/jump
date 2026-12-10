@@ -31,7 +31,7 @@ function formatSession (s, currentSessionId) {
 		userId: s.userId,
 		...(s.parentId ? { parentId: s.parentId } : {}),
 		name: s.name,
-		capabilities: s.capabilities || [],
+		capabilities: s.capabilities,
 		expiresAt: s.expiresAt,
 		ip: s.ip,
 		ua: s.ua,
