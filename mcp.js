@@ -297,7 +297,7 @@ function getAvailableTools (session, base) {
 
 function buildServerInstructions (session, base) {
 	const lines = [
-		`Proxies upstream APIs with server-held credentials and session policies. Use <provider>_api for quick calls; prefer direct HTTP scripts (code mode) via ${base}/api/<provider>/<url> for loops, joins, binary/MIME payloads, or large responses, sending Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider).`
+		`Proxies upstream APIs with server-held credentials and session policies. Use <provider>_api for small standalone calls (or when code execution is not available); for multi-step workflows, cross-app syncs, bulk queries, loops, or binary/multipart payloads, prefer ephemeral scripts (code mode) making HTTP calls directly against ${base}/api/<provider>/<url> with Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider) to maximize speed and minimize turns and token usage.`
 	]
 	if (session.admin) {
 		lines.push('Use admin for sessions, apps, shares, and policies; for script tokens, mint an admin: false session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
