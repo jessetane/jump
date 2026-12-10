@@ -758,8 +758,8 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		})
 	}, async ({ url: upstreamUrl }) => {
 		const { user, session } = createTestSession({ account: 'creds-proxy@example.com', admin: true, withApp: false })
-		const basicApp = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'mailgun', credentials: { basic: 'api:key-mg' }, baseUrl: upstreamUrl })).content[0].text).app
-		await mcp(session.token, 'admin', { action: 'link_app', sessionId: session.id, appId: basicApp.id })
+		const basicApp = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'mailgun', credentials: { basic: 'api:key-mg' }, baseUrl: upstreamUrl })).content[0].text).app
+		await mcp(session.token, 'control', { action: 'link_app', sessionId: session.id, appId: basicApp.id })
 		await mcp(session.token, 'mailgun_api', {
 			url: '/v3/messages',
 			method: 'POST',
@@ -780,7 +780,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		await mcp(session.token, 'mailgun_api', { url: '/v3/get-strip', method: 'GET', body: { unwanted: 1 } })
 		assert.equal(captured.at(-1).body, '', 'GET strips body')
 		assert.equal(captured.at(-1).headers['content-type'], undefined)
-		const notionConnect = await mcp(session.token, 'admin', {
+		const notionConnect = await mcp(session.token, 'control', {
 			action: 'connect_app',
 			provider: 'notion',
 			credentials: {
@@ -792,7 +792,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		})
 		assert.equal(notionConnect.isError, undefined, notionConnect.content[0].text)
 		const notionApp = JSON.parse(notionConnect.content[0].text).app
-		await mcp(session.token, 'admin', { action: 'link_app', sessionId: session.id, appId: notionApp.id })
+		await mcp(session.token, 'control', { action: 'link_app', sessionId: session.id, appId: notionApp.id })
 		const notionMcp = await mcp(session.token, 'notion_api', {
 			url: '/v1/pages?WORKspace=spoof&apikey=spoof&page=1',
 			headers: { 'notion-version': '1999', authorization: 'Bearer spoof' }
@@ -817,14 +817,14 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		assert.equal(qUrl.searchParams.get('WORKspace'), null)
 		assert.equal(qUrl.searchParams.get('ApiKey'), 'k_1')
 		assert.equal(qUrl.searchParams.get('apikey'), null)
-		await mcp(session.token, 'admin', { action: 'update_app', appId: notionApp.id, credentials: { query: { api_key: 'replaced_only' } } })
+		await mcp(session.token, 'control', { action: 'update_app', appId: notionApp.id, credentials: { query: { api_key: 'replaced_only' } } })
 		assert.equal(db.apps.get(notionApp.id).credentials.headers, undefined, 'Unit credential replacement removes stale headers')
 		assert.deepEqual(db.apps.get(notionApp.id).credentials.query, { api_key: 'replaced_only' })
-		const colonBearer = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'colon_b', credentials: 'part1:part2', baseUrl: upstreamUrl })).content[0].text).app
+		const colonBearer = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'colon_b', credentials: 'part1:part2', baseUrl: upstreamUrl })).content[0].text).app
 		db.links.create({ sessionId: session.id, appId: colonBearer.id })
 		await mcp(session.token, 'colon_b_api', { url: '/c' })
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer part1:part2', 'String credentials with colon stay Bearer')
-		const cookieApp = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'cookie_api', credentials: { headers: { cookie: 'session=cookie_secret_99; theme=dark' } }, baseUrl: upstreamUrl })).content[0].text).app
+		const cookieApp = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'cookie_api', credentials: { headers: { cookie: 'session=cookie_secret_99; theme=dark' } }, baseUrl: upstreamUrl })).content[0].text).app
 		db.links.create({ sessionId: session.id, appId: cookieApp.id })
 		assert.equal((await mcp(session.token, 'cookie_api_api', { url: '/c', headers: { cookie: 'spoof=1' } })).isError, undefined)
 		assert.equal(captured.at(-1).headers.cookie, 'session=cookie_secret_99; theme=dark')
@@ -977,7 +977,7 @@ test('upstream 4xx/5xx error echoes redact injected query and header secrets fro
 				query: { api_key: 'q_secret_leak_tok', v: '2' }
 			}
 		})
-		const shareRes = await mcp(ownerSess.token, 'admin', { action: 'share_app', appId: app.id, account: 'leak-recipient@example.com' })
+		const shareRes = await mcp(ownerSess.token, 'control', { action: 'share_app', appId: app.id, account: 'leak-recipient@example.com' })
 		assert.equal(shareRes.isError, undefined, shareRes.content[0].text)
 		const shareId = JSON.parse(shareRes.content[0].text).shareId
 		db.links.create({ sessionId: recipientSess.id, appId: app.id, shareId })
@@ -1046,7 +1046,7 @@ test('upstream trace headers are captured in audit logs across buffered, streami
 		assert.equal((await req('GET', '/api/trace_prov/ok', { token: session.token })).status, 200)
 		assert.equal((await req('GET', '/api/trace_prov/fail', { token: session.token })).status, 502)
 		assert.equal((await mcp(session.token, 'trace_prov_api', { url: '/redact' })).isError, undefined)
-		const listRes = JSON.parse((await mcp(session.token, 'admin', { action: 'list_logs', provider: 'trace_prov', limit: 10 })).content[0].text).logs
+		const listRes = JSON.parse((await mcp(session.token, 'control', { action: 'list_logs', provider: 'trace_prov', limit: 10 })).content[0].text).logs
 		assert.equal(listRes.length, 5)
 		assert.equal(listRes[4].requestId, 'req_ok_123')
 		assert.equal(listRes[3].requestId, 'req_fail_456')

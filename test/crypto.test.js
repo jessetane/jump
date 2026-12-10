@@ -115,8 +115,8 @@ test('session tokens, refresh tokens, and ephemeral oauth codes/states are hashe
 	assert.equal(db.sqlite.prepare('SELECT 1 FROM states WHERE id = ? OR token_hash = ?').get(state, state), undefined)
 	const stateRow = db.sqlite.prepare('SELECT id FROM states WHERE token_hash = ?').get(cryptoMod.hashSecret(state))
 	assert.ok(stateRow?.id)
-	const listed = JSON.parse((await mcp(session.token, 'admin', { action: 'list_apps' })).content[0].text).apps
-	const whoami = JSON.parse((await mcp(session.token, 'admin', { action: 'whoami' })).content[0].text).session.apps
+	const listed = JSON.parse((await mcp(session.token, 'control', { action: 'list_apps' })).content[0].text).apps
+	const whoami = JSON.parse((await mcp(session.token, 'control', { action: 'whoami' })).content[0].text).session.apps
 	for (const entry of [listed.find(a => a.id === app.id), whoami.find(a => a.id === app.id)]) {
 		assert.equal(entry.headers, undefined)
 		assert.equal(entry.query, undefined)
@@ -252,7 +252,7 @@ test('stdout access and mcp logs omit query strings, credentials, and request bo
 				jsonrpc: '2.0',
 				id: 1,
 				method: 'tools/call',
-				params: { name: 'admin', arguments: { action: 'whoami', credentials: 'sk_live_secret', body: 'private_email_body' } }
+				params: { name: 'control', arguments: { action: 'whoami', credentials: 'sk_live_secret', body: 'private_email_body' } }
 			}
 		})
 	} finally {
@@ -260,7 +260,7 @@ test('stdout access and mcp logs omit query strings, credentials, and request bo
 	}
 	const joined = lines.join('\n')
 	assert.match(joined, /\[200\] GET \/ \(/)
-	assert.match(joined, /\[mcp\] tools\/call: name=admin action=whoami/)
+	assert.match(joined, /\[mcp\] tools\/call: name=control action=whoami/)
 	assert.equal(joined.includes('leak_me_123'), false)
 	assert.equal(joined.includes('sk_live_secret'), false)
 	assert.equal(joined.includes('private_email_body'), false)

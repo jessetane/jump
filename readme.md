@@ -39,17 +39,17 @@ Point an OAuth-capable MCP client at `https://<host>/mcp` and sign in as an admi
 }
 ```
 
-From an admin session, use the `admin` tool to connect upstream apps, create scoped sessions and attach policies:
+From an admin session, use the `control` tool to connect upstream apps, create scoped sessions and attach policies:
 
 ```javascript
 // connect an OAuth provider (returns an interactive authorization URL; optional services pre-check permissions)
-admin({ action: 'connect_app', provider: 'google', name: 'Work Google', services: ['gmail', 'calendar:read', 'calendar:write'] })
+control({ action: 'connect_app', provider: 'google', name: 'Work Google', services: ['gmail', 'calendar:read', 'calendar:write'] })
 
 // or connect a static HTTP API via browser form (keeps API keys out of agent context)
-admin({ action: 'connect_app', provider: 'stripe', name: 'Stripe', baseUrl: 'https://api.stripe.com' })
+control({ action: 'connect_app', provider: 'stripe', name: 'Stripe', baseUrl: 'https://api.stripe.com' })
 
 // or inline with Bearer shorthand or structured { bearer?, basic?, headers?, query? } credentials
-admin({
+control({
 	action: 'connect_app',
 	provider: 'stripe',
 	name: 'Stripe',
@@ -58,10 +58,10 @@ admin({
 })
 
 // create a non-admin session for an embedded/untrusted agent (returns a bearer token)
-admin({ action: 'create_session', name: 'Untrusted Agent' })
+control({ action: 'create_session', name: 'Untrusted Agent' })
 
 // link an app to that session with an origin/method/path/query policy
-admin({
+control({
 	action: 'link_app',
 	sessionId: '<session_id>',
 	appId: '<app_id>',
@@ -84,7 +84,7 @@ admin({
 })
 
 // share an app with another user under an optional ceiling policy
-admin({
+control({
 	action: 'share_app',
 	appId: '<app_id>',
 	account: 'teammate@example.com',
@@ -110,7 +110,7 @@ For headless or embedded installations, pass a bearer token (from `create_sessio
 For local coding agents to run code mode scripts without extra setup turns or token exposure, export a non-admin token as `JUMP_TOKEN` in your shell profile and add a rule to `GEMINI.md`, `CLAUDE.md`, or `AGENTS.md`:
 
 ```sh
-# mint via admin({ action: 'create_session', name: 'JUMP_TOKEN', linkAppIds: ['<app_id>'] })
+# mint via control({ action: 'create_session', name: 'JUMP_TOKEN', linkAppIds: ['<app_id>'] })
 # link new apps later via link_app on the same sessionId without rotating the token
 export JUMP_TOKEN="<token>"
 ```
@@ -122,7 +122,7 @@ export JUMP_TOKEN="<token>"
 ### MCP
 
 * `<provider>_api({ url, method?, body?, headers?, app? })` - Proxies an HTTP request to a linked upstream app.
-* `admin({ action, ... })` - Manages sessions, apps, shares, links, logins and usage logs (exposed on admin sessions):
+* `control({ action, ... })` - Manages sessions, apps, shares, links, logins and usage logs. Non-admin sessions receive a scoped subset (`whoami`, `list_sessions`, `get_session`, `create_session`, `revoke_session`) to inspect themselves and mint or revoke strictly narrower child sessions for code mode:
 	* `whoami` - Current user, linked logins, session info and linked apps.
 	* `list_sessions` - List active sessions.
 	* `get_session` - Get a session and its linked apps and policies.

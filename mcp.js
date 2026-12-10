@@ -22,7 +22,109 @@ function formatProviderServices (provider) {
 	return `${provider.id}: ${items.join(', ')}`
 }
 
-function buildAdminTool () {
+const SESSION_ACTIONS = [
+	'whoami',
+	'list_sessions',
+	'get_session',
+	'create_session',
+	'revoke_session'
+]
+
+const ADMIN_ACTIONS = [
+	'whoami',
+	'list_sessions',
+	'get_session',
+	'create_session',
+	'update_session',
+	'revoke_session',
+	'list_apps',
+	'connect_app',
+	'disconnect_app',
+	'update_app',
+	'share_app',
+	'unshare_app',
+	'link_app',
+	'unlink_app',
+	'link_login',
+	'unlink_login',
+	'list_logs'
+]
+
+const POLICY_SCHEMA = {
+	type: ['array', 'null'],
+	description: 'Ordered list of rules evaluated top-to-bottom (first match wins; unmatched requests are denied). Semantics: (1) null or omitted = unrestricted allow-all; [] = deny-all. (2) Within a rule, all present fields (methods, origin, path, query, body) are ANDed; omitted fields match anything. Place specific deny rules BEFORE broader allow rules. (3) Applies to connect_app, update_app, create_session (with linkAppIds), link_app, and share_app; every configured layer (upstream app policy, optional share_app ceiling, parent session ceilings, and session link_app policy) must independently allow each request. (4) Prefer minimal allowlists over denylists.',
+	items: {
+		type: 'object',
+		required: ['action'],
+		properties: {
+			action: {
+				type: 'string',
+				enum: ['allow', 'deny'],
+				description: 'Rule outcome when all predicates on this rule match: "allow" or "deny".'
+			},
+			methods: {
+				type: 'array',
+				items: { type: 'string' },
+				description: 'Case-insensitive HTTP methods (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "*"]). Omit (or use ["*"]) to match all methods.'
+			},
+			origin: {
+				type: 'string',
+				description: 'HTTPS origin glob without path or query (e.g. "https://sheets.googleapis.com" or "https://*.googleapis.com"). Always set origin on multi-host providers like Google so a path rule such as "/v4/spreadsheets/**" cannot match another host.'
+			},
+			path: {
+				type: 'string',
+				description: 'Case-insensitive URL pathname glob (* matches within one segment excluding "/", ** matches across segments). Trailing "/**" matches both the base path and all nested sub-paths (e.g. "/v1/events/**" matches "/v1/events" and "/v1/events/123"). Trailing slashes and safe percent-encoding are normalized automatically—write literal "@" rather than "%40", and never include "?query" here.'
+			},
+			query: {
+				type: 'object',
+				description: 'Non-empty map of URL query parameter names to expected primitive glob(s) or null. Matching is case-insensitive and "*" matches any character (including "/"). IMPORTANT: a string pattern requires the parameter to be PRESENT—use ["none", null] to allow a parameter to be either "none" or omitted, or null alone to require absence. For repeated parameters (?tag=a&tag=b), "allow" rules require EVERY value to match while "deny" rules trigger if ANY value matches.'
+			},
+			body: {
+				type: ['object', 'string', 'array', 'null'],
+				description: 'Optional request body constraint (omit to pass body through uninspected): (a) field-map object: non-empty map of literal field keys (or nested plain objects mirroring JSON, e.g. { recipient: { email: "*@good.com" } }; use flat keys like "metadata[env]" for form) to primitive glob(s) or null—same presence/absence and array semantics ("allow" = every element, "deny" = any element) as query; empty bodies evaluate as {}; (b) string or string[] of globs: case-insensitive full-body match where "*" crosses newlines (e.g. "*<DeleteDomain*" matches both "<DeleteDomain>" and "<DeleteDomain/>"); (c) null: requires an empty request body.'
+			},
+			bodyType: {
+				type: 'string',
+				enum: ['json', 'form'],
+				description: 'Required serialization format when "body" is a field-map object (invalid otherwise): "json" (default) or "form" (application/x-www-form-urlencoded—use "form" for Stripe, Twilio, Mailgun, etc.). Caveat: if a non-empty payload cannot be parsed as bodyType, an "allow" rule skips it, whereas a "deny" rule FAILS CLOSED and blocks the request immediately so callers cannot bypass field blocks by switching formats.'
+			},
+			description: {
+				type: 'string',
+				description: 'Optional human-readable label; returned as the error reason when a "deny" rule blocks a request.'
+			}
+		}
+	}
+}
+
+function buildControlTool (admin = false) {
+	const baseProperties = {
+		action: {
+			type: 'string',
+			enum: admin ? ADMIN_ACTIONS : SESSION_ACTIONS,
+			description: admin ? 'Control action to perform.' : 'Session control action to perform.'
+		},
+		sessionId: { type: 'string', description: 'Target session token ID.' },
+		linkAppIds: {
+			type: 'array',
+			items: { type: 'string' },
+			description: admin
+				? 'Optional list of upstream or shared app IDs to link immediately when action is create_session.'
+				: 'List of linked app IDs from this session to expose to the child session when action is create_session.'
+		},
+		name: { type: 'string', description: admin ? 'Human-readable label for a session or upstream app.' : 'Human-readable label for a child session.' },
+		policy: POLICY_SCHEMA,
+		ttl: { type: ['number', 'null'], description: 'Optional session lifetime in seconds for create_session (omit or null for no expiry; use a short lifespan for one-off scripts to skip manual revocation).' }
+	}
+	if (!admin) {
+		return {
+			name: 'control',
+			description: 'Inspect this session and mint or revoke narrower child sessions (e.g. short-lived tokens for code mode). Child sessions can only access a subset of your linked apps and inherit your policy restrictions.',
+			inputSchema: {
+				type: 'object',
+				properties: baseProperties
+			}
+		}
+	}
 	const providerGuides = listOauthProviders('app')
 		.filter(p => p.services)
 		.map(formatProviderServices)
@@ -30,43 +132,14 @@ function buildAdminTool () {
 	const servicesDesc = 'Optional list of OAuth service permissions to pre-check on connect_app (e.g. ["<service1>", "<service2>:read", "<service2>:write"]). Bare "<service>" selects "read" (or the sole mode for single-mode services); specify "<service>:<mode>" for each desired mode.'
 		+ (providerGuides.length > 0 ? ` Unqualified names support read & write unless noted — ${providerGuides.join('; ')}.` : '')
 	return {
-		name: 'admin',
+		name: 'control',
 		description: 'Administer MCP sessions, connected upstream apps, cross-user app shares, routing policies, login keys, and usage logs. Note: link_app and share_app upsert in place—re-calling them replaces the existing policy.',
 		inputSchema: {
 			type: 'object',
 			properties: {
-				action: {
-					type: 'string',
-					enum: [
-						'whoami',
-						'list_sessions',
-						'get_session',
-						'create_session',
-						'update_session',
-						'revoke_session',
-						'list_apps',
-						'connect_app',
-						'disconnect_app',
-						'update_app',
-						'share_app',
-						'unshare_app',
-						'link_app',
-						'unlink_app',
-						'link_login',
-						'unlink_login',
-						'list_logs'
-					],
-					description: 'Administrative action to perform.'
-				},
-				sessionId: { type: 'string', description: 'Target session token ID.' },
+				...baseProperties,
 				appId: { type: 'string', description: 'Target upstream app token ID (for connect_app to re-authenticate OAuth or rotate static credentials via browser, plus update_app, disconnect_app, share_app, unshare_app, link_app, unlink_app, list_logs).' },
-				linkAppIds: {
-					type: 'array',
-					items: { type: 'string' },
-					description: 'Optional list of upstream or shared app IDs to link immediately when action is create_session.'
-				},
 				loginId: { type: 'string', description: 'Target login key ID (optional for unlink_login).' },
-				name: { type: 'string', description: 'Human-readable label for a session or upstream app.' },
 				account: { type: 'string', description: 'Login key account or recipient user account identifier (e.g. email, username, or "provider:account").' },
 				baseUrl: { type: 'string', description: 'Optional upstream base URL for custom or static-credential apps in connect_app and update_app (e.g. "https://api.stripe.com").' },
 				credentials: {
@@ -86,53 +159,7 @@ function buildAdminTool () {
 					items: { type: 'string' },
 					description: servicesDesc
 				},
-				policy: {
-					type: ['array', 'null'],
-					description: 'Ordered list of rules evaluated top-to-bottom (first match wins; unmatched requests are denied). Semantics: (1) null or omitted = unrestricted allow-all; [] = deny-all. (2) Within a rule, all present fields (methods, origin, path, query, body) are ANDed; omitted fields match anything. Place specific deny rules BEFORE broader allow rules. (3) Applies to connect_app, update_app, create_session (with linkAppIds), link_app, and share_app; every configured layer (upstream app policy, optional share_app ceiling, and session link_app policy) must independently allow each request. (4) Prefer minimal allowlists over denylists.',
-					items: {
-						type: 'object',
-						required: ['action'],
-						properties: {
-							action: {
-								type: 'string',
-								enum: ['allow', 'deny'],
-								description: 'Rule outcome when all predicates on this rule match: "allow" or "deny".'
-							},
-							methods: {
-								type: 'array',
-								items: { type: 'string' },
-								description: 'Case-insensitive HTTP methods (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "*"]). Omit (or use ["*"]) to match all methods.'
-							},
-							origin: {
-								type: 'string',
-								description: 'HTTPS origin glob without path or query (e.g. "https://sheets.googleapis.com" or "https://*.googleapis.com"). Always set origin on multi-host providers like Google so a path rule such as "/v4/spreadsheets/**" cannot match another host.'
-							},
-							path: {
-								type: 'string',
-								description: 'Case-insensitive URL pathname glob (* matches within one segment excluding "/", ** matches across segments). Trailing "/**" matches both the base path and all nested sub-paths (e.g. "/v1/events/**" matches "/v1/events" and "/v1/events/123"). Trailing slashes and safe percent-encoding are normalized automatically—write literal "@" rather than "%40", and never include "?query" here.'
-							},
-							query: {
-								type: 'object',
-								description: 'Non-empty map of URL query parameter names to expected primitive glob(s) or null. Matching is case-insensitive and "*" matches any character (including "/"). IMPORTANT: a string pattern requires the parameter to be PRESENT—use ["none", null] to allow a parameter to be either "none" or omitted, or null alone to require absence. For repeated parameters (?tag=a&tag=b), "allow" rules require EVERY value to match while "deny" rules trigger if ANY value matches.'
-							},
-							body: {
-								type: ['object', 'string', 'array', 'null'],
-								description: 'Optional request body constraint (omit to pass body through uninspected): (a) field-map object: non-empty map of literal field keys (or nested plain objects mirroring JSON, e.g. { recipient: { email: "*@good.com" } }; use flat keys like "metadata[env]" for form) to primitive glob(s) or null—same presence/absence and array semantics ("allow" = every element, "deny" = any element) as query; empty bodies evaluate as {}; (b) string or string[] of globs: case-insensitive full-body match where "*" crosses newlines (e.g. "*<DeleteDomain*" matches both "<DeleteDomain>" and "<DeleteDomain/>"); (c) null: requires an empty request body.'
-							},
-							bodyType: {
-								type: 'string',
-								enum: ['json', 'form'],
-								description: 'Required serialization format when "body" is a field-map object (invalid otherwise): "json" (default) or "form" (application/x-www-form-urlencoded—use "form" for Stripe, Twilio, Mailgun, etc.). Caveat: if a non-empty payload cannot be parsed as bodyType, an "allow" rule skips it, whereas a "deny" rule FAILS CLOSED and blocks the request immediately so callers cannot bypass field blocks by switching formats.'
-							},
-							description: {
-								type: 'string',
-								description: 'Optional human-readable label; returned as the error reason when a "deny" rule blocks a request.'
-							}
-						}
-					}
-				},
 				admin: { type: 'boolean', description: 'Grant or revoke admin permissions on a session (used for create_session and update_session).' },
-				ttl: { type: ['number', 'null'], description: 'Optional session lifetime in seconds for create_session (omit or null for no expiry; use a short lifespan for one-off scripts to skip manual revocation).' },
 				rotateToken: { type: 'boolean', description: 'When action is update_session, set to true to rotate and regenerate the session bearer token.' },
 				merge: { type: 'boolean', description: 'When action is link_login, set to true to merge an existing account into the current user if that login is already registered.' },
 				revoke: { type: 'boolean', description: 'When action is disconnect_app, set to false to remove locally without upstream revocation (defaults to true).' },
@@ -145,13 +172,13 @@ function buildAdminTool () {
 	}
 }
 
-function buildProviderTool (providerName, providerLinks = [], { admin = false, base = '' } = {}) {
+function buildProviderTool (providerName, providerLinks = [], { base = '' } = {}) {
 	const provider = getProvider(providerName)
 	const id = provider.id
 	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
 	const multi = providerLinks.length > 1
-	const extra = `${multi ? ' and X-Upstream-App: <id>' : ''}${admin ? ' (mint via admin create_session)' : ''}`
+	const extra = `${multi ? ' and X-Upstream-App: <id>' : ''} (mint via control create_session)`
 	const httpHint = base
 		? ` Direct HTTP (code mode): ${base}/api/${id}/<url> with Authorization: Bearer <token>${extra}.`
 		: ''
@@ -187,7 +214,7 @@ function buildProviderTool (providerName, providerLinks = [], { admin = false, b
 	}
 }
 
-const adminActions = Object.assign(Object.create(null), {
+const controlActions = Object.assign(Object.create(null), {
 	whoami: api.auth.whoami,
 	list_sessions: api.auth.listSessions,
 	get_session: api.auth.getSession,
@@ -253,10 +280,10 @@ async function executeTool (name, args = {}, auth, appUrl) {
 		if (args !== undefined && !isPlainObject(args)) {
 			throw httpError(400, 'Tool arguments must be an object')
 		}
-		if (name === 'admin') {
+		if (name === 'control') {
 			const { action: rawAction, ...actionArgs } = args
 			const action = rawAction || 'whoami'
-			const handle = adminActions[action]
+			const handle = controlActions[action]
 			if (!handle) {
 				throw httpError(400, `Unknown action: ${action}`)
 			}
@@ -277,10 +304,7 @@ async function executeTool (name, args = {}, auth, appUrl) {
 
 function getAvailableTools (session, base) {
 	const links = db.links.listBySessionId(session.id)
-	const list = []
-	if (session.admin) {
-		list.push(buildAdminTool())
-	}
+	const list = [buildControlTool(Boolean(session.admin))]
 	const grouped = new Map()
 	for (const link of links) {
 		const p = link.app?.provider
@@ -288,7 +312,7 @@ function getAvailableTools (session, base) {
 		if (!grouped.has(p)) grouped.set(p, [])
 		grouped.get(p).push(link)
 	}
-	const opts = { admin: Boolean(session.admin), base }
+	const opts = { base }
 	for (const [providerName, providerLinks] of grouped.entries()) {
 		list.push(buildProviderTool(providerName, providerLinks, opts))
 	}
@@ -300,7 +324,9 @@ function buildServerInstructions (session, base) {
 		`Proxies upstream APIs with server-held credentials and session policies. Use <provider>_api for small standalone calls (or when code execution is not available); for multi-step workflows, cross-app syncs, bulk queries, loops, or binary/multipart payloads, prefer ephemeral scripts (code mode) making HTTP calls directly against ${base}/api/<provider>/<url> with Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider) to maximize speed and minimize turns and token usage.`
 	]
 	if (session.admin) {
-		lines.push('Use admin for sessions, apps, shares, and policies; for script tokens, mint an admin: false session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
+		lines.push('Use control for sessions, apps, shares, policies, and logs; for script tokens, mint an admin: false session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
+	} else {
+		lines.push('For script tokens, mint a short-lived child session via control create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
 	}
 	return lines.join(' ')
 }
@@ -335,7 +361,7 @@ function createRpcMethods (session, base) {
 			const name = params?.name
 			const args = params?.arguments
 			const preview = isPlainObject(args) ? args : {}
-			const detail = name === 'admin'
+			const detail = name === 'control'
 				? ` action=${preview.action || 'whoami'}`
 				: preview.method ? ` method=${String(preview.method).toUpperCase()}` : ''
 			console.log(`[mcp] tools/call: name=${name || '(missing)'}${detail}`)

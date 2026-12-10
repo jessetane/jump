@@ -17,6 +17,7 @@ const CREATE_LINKS_SQL = `
 		app_id TEXT NOT NULL,
 		share_id TEXT,
 		policy TEXT,
+		ceilings TEXT,
 		created TEXT NOT NULL,
 		updated TEXT NOT NULL,
 		PRIMARY KEY (session_id, app_id),
@@ -30,7 +31,7 @@ const CREATE_LINKS_SQL = `
 
 const LINK_SELECT = `
 	SELECT
-		links.session_id, links.app_id, links.share_id, links.policy,
+		links.session_id, links.app_id, links.share_id, links.policy, links.ceilings,
 		links.created AS link_created, links.updated AS link_updated,
 		apps.user_id AS app_user_id, apps.provider AS app_provider, apps.type AS app_type,
 		apps.name AS app_name, apps.account AS app_account, apps.base_url AS app_base_url,
@@ -80,6 +81,7 @@ function formatLink (row) {
 		shareId: row.share_id || null,
 		targetId: row.share_id || row.app_id,
 		policy: row.policy ?? null,
+		ceilings: row.ceilings ? JSON.parse(row.ceilings) : [],
 		created: row.link_created,
 		updated: row.link_updated,
 		app,
@@ -89,20 +91,26 @@ function formatLink (row) {
 
 function init () {
 	sqlite.exec(CREATE_LINKS_SQL)
+	const cols = sqlite.prepare("PRAGMA table_info('links')").all().map(c => c.name)
+	if (!cols.includes('ceilings')) {
+		sqlite.exec('ALTER TABLE links ADD COLUMN ceilings TEXT')
+	}
 }
 
 function create (opts = {}) {
-	const { sessionId, appId, shareId = null, policy = null } = opts
+	const { sessionId, appId, shareId = null, policy = null, ceilings = [] } = opts
 	const now = new Date().toISOString()
 	const policyStr = serializePolicy(policy)
+	const ceilingsStr = Array.isArray(ceilings) && ceilings.length ? JSON.stringify(ceilings) : null
 	sqlite.prepare(`
-		INSERT INTO links (session_id, app_id, share_id, policy, created, updated)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO links (session_id, app_id, share_id, policy, ceilings, created, updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(session_id, app_id) DO UPDATE SET
 			share_id = excluded.share_id,
 			policy = excluded.policy,
+			ceilings = excluded.ceilings,
 			updated = excluded.updated
-	`).run(sessionId, appId, shareId, policyStr, now, now)
+	`).run(sessionId, appId, shareId, policyStr, ceilingsStr, now, now)
 	return get(sessionId, appId)
 }
 

@@ -113,7 +113,7 @@ test('MCP JSON-RPC framing, method guards, and internal error masking', async ()
 	const workerInit = await req('POST', '/mcp', { token: workerSess.token, body: { jsonrpc: '2.0', id: 13, method: 'initialize', params: {} } })
 	assert.match(workerInit.data.result.instructions, /\/api\/<provider>\/<url>/)
 	assert.doesNotMatch(workerInit.data.result.instructions, /\$JUMP_TOKEN/)
-	assert.doesNotMatch(workerInit.data.result.instructions, /create_session/)
+	assert.match(workerInit.data.result.instructions, /control create_session/)
 	db.sessions.remove(workerSess.id)
 	const initDefault = await req('POST', '/mcp', { token: session.token, body: { jsonrpc: '2.0', id: 11, method: 'initialize', params: {} } })
 	assert.equal(initDefault.data.result.protocolVersion, '2024-11-05')
@@ -127,18 +127,18 @@ test('MCP JSON-RPC framing, method guards, and internal error masking', async ()
 	const unknownTool = await req('POST', '/mcp', { token: session.token, body: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'missing', arguments: {} } } })
 	assert.equal(unknownTool.data.result.isError, true)
 	for (const badArgs of ['bad', [1, 2], 123, null]) {
-		const res = await req('POST', '/mcp', { token: session.token, body: { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'admin', arguments: badArgs } } })
+		const res = await req('POST', '/mcp', { token: session.token, body: { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'control', arguments: badArgs } } })
 		assert.equal(res.data.result.isError, true)
 		assert.match(res.data.result.content[0].text, /arguments must be an object/)
 	}
-	const protoAction = await mcpMod.executeTool('admin', { action: 'toString' }, 'invalid-token')
+	const protoAction = await mcpMod.executeTool('control', { action: 'toString' }, 'invalid-token')
 	assert.equal(protoAction.isError, true)
 	assert.match(protoAction.content[0].text, /Unknown action: toString/)
 	const origErr = console.error
 	const logged = []
 	console.error = (...args) => logged.push(args)
 	try {
-		const internal = mcpMod.formatError(new Error('SQLITE_ERROR: schema detail'), 'admin')
+		const internal = mcpMod.formatError(new Error('SQLITE_ERROR: schema detail'), 'control')
 		assert.equal(internal.isError, true)
 		assert.equal(internal.content[0].text, 'Internal Server Error')
 		const configErr = mcpMod.formatError(Object.assign(new Error('GOOGLE_CLIENT_SECRET missing'), { status: 500 }), 'google_api')
@@ -151,7 +151,7 @@ test('MCP JSON-RPC framing, method guards, and internal error masking', async ()
 		assert.equal(upstream500.isError, true)
 		assert.equal(upstream500.content[0].text, 'Google API Error (500): {"error":"upstream crash"}')
 		assert.equal(logged.length, 3)
-		const op = mcpMod.formatError(Object.assign(new Error('App not found: x'), { status: 404 }), 'admin')
+		const op = mcpMod.formatError(Object.assign(new Error('App not found: x'), { status: 404 }), 'control')
 		assert.equal(op.content[0].text, 'App not found: x')
 	} finally {
 		console.error = origErr
@@ -174,7 +174,7 @@ test('canonical REST contract rejects method/payload smuggling, trailing slashes
 	assert.equal(db.links.listBySessionId(sess2.id).length, 1, 'rotateToken preserves session links')
 	assert.equal((await req('DELETE', `/api/sessions/${sess2.id}`, { token: session.token })).status, 200)
 	assert.equal((await req('DELETE', `/api/sessions/${sess2.id}`, { token: session.token })).status, 404)
-	assert.equal((await mcp(session.token, 'admin', { action: 'revoke_session', sessionId: sess2.id })).isError, true)
+	assert.equal((await mcp(session.token, 'control', { action: 'revoke_session', sessionId: sess2.id })).isError, true)
 	assert.equal((await req('GET', '/api/whoami', { token: rotated.data.session.token })).data.authenticated, false)
 	const sess3 = db.sessions.create({ userId: session.userId, admin: 0 })
 	assert.equal((await req('DELETE', '/api/sessions?allOthers=true', { token: session.token })).status, 200)
@@ -228,16 +228,16 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	for (const key of ['sessionId', 'appId', 'provider']) {
 		for (const badVal of [true, 123, {}, ['x']]) {
 			assert.throws(() => api.proxy.listLogs(session.token, { [key]: badVal }), new RegExp(`${key} must be a string`))
-			const res = await mcp(session.token, 'admin', { action: 'list_logs', [key]: badVal })
+			const res = await mcp(session.token, 'control', { action: 'list_logs', [key]: badVal })
 			assert.equal(res.isError, true)
 			assert.match(res.content[0].text, new RegExp(`${key} must be a string`))
 		}
 	}
 	const nonAdmin = db.sessions.create({ userId: user.id, admin: 0 })
-	const nonAdminBadType = await mcp(nonAdmin.token, 'admin', { action: 'list_logs', sessionId: 123 })
+	const nonAdminBadType = await mcp(nonAdmin.token, 'control', { action: 'list_logs', sessionId: 123 })
 	assert.equal(nonAdminBadType.isError, true)
 	assert.match(nonAdminBadType.content[0].text, /sessionId must be a string/)
-	assert.equal((await mcp(nonAdmin.token, 'admin', { action: 'list_logs', sessionId: '   ' })).isError, undefined)
+	assert.equal((await mcp(nonAdmin.token, 'control', { action: 'list_logs', sessionId: '   ' })).isError, undefined)
 	for (const badLimit of ['abc', '0', '-5', '1001', '1.5', '']) {
 		assert.equal((await req('GET', `/api/logs?limit=${encodeURIComponent(badLimit)}`, { token: session.token })).status, 400)
 		assert.throws(() => api.proxy.listLogs(session.token, { limit: badLimit }), /limit must be an integer between 1 and 1000/)
@@ -311,7 +311,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 		{ action: 'create_session', ttl: Infinity },
 		{ action: 'create_session', ttl: 1e16 }
 	]) {
-		assert.equal((await mcp(session.token, 'admin', bad)).isError, true)
+		assert.equal((await mcp(session.token, 'control', bad)).isError, true)
 	}
 	const beforeTtl = Date.now()
 	const ttlRes = await req('POST', '/api/sessions', { token: session.token, body: { name: 'Ephemeral', linkAppIds: [app.id], policy: [{ action: 'allow', methods: ['GET'], path: '/v1/invoices/**' }], ttl: 60 } })
@@ -321,7 +321,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	const ttlRotated = await req('PATCH', `/api/sessions/${ttlRes.data.session.id}`, { token: session.token, body: { rotateToken: true } })
 	assert.equal(ttlRotated.status, 200)
 	assert.equal(ttlRotated.data.session.expiresAt, ttlRes.data.session.expiresAt, 'rotateToken must preserve fixed TTL expiry')
-	const nullTtlRes = JSON.parse((await mcp(session.token, 'admin', { action: 'create_session', name: 'Persistent', ttl: null })).content[0].text)
+	const nullTtlRes = JSON.parse((await mcp(session.token, 'control', { action: 'create_session', name: 'Persistent', ttl: null })).content[0].text)
 	assert.equal(nullTtlRes.session.expiresAt, null)
 	db.sqlite.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').run(Date.now() - 1000, ttlRes.data.session.id)
 	assert.equal((await req('GET', '/api/whoami', { token: ttlRotated.data.session.token })).data.authenticated, false)
@@ -349,7 +349,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	assert.equal((await req('POST', '/api/sessions', { token: session.token, body: { linkAppIds: ['Test Google App'] } })).status, 404, 'admin appId requires canonical UUID without name fallback')
 	const adminTools = await req('POST', '/mcp', { token: session.token, body: { jsonrpc: '2.0', id: 51, method: 'tools/list', params: {} } })
 	const adminGoogleTool = adminTools.data.result.tools.find(t => t.name === 'google_api')
-	assert.equal(adminGoogleTool.description, `Make HTTP requests directly to Google APIs (e.g. Drive, Docs, Sheets, Calendar, Gmail, Tasks) restricted to *.googleapis.com. Automatically attaches the user's Google OAuth Bearer token. Linked apps: Test Google App [id=${app.id}, https://www.googleapis.com]. Direct HTTP (code mode): ${baseUrl()}/api/google/<url> with Authorization: Bearer <token> (mint via admin create_session).`)
+	assert.equal(adminGoogleTool.description, `Make HTTP requests directly to Google APIs (e.g. Drive, Docs, Sheets, Calendar, Gmail, Tasks) restricted to *.googleapis.com. Automatically attaches the user's Google OAuth Bearer token. Linked apps: Test Google App [id=${app.id}, https://www.googleapis.com]. Direct HTTP (code mode): ${baseUrl()}/api/google/<url> with Authorization: Bearer <token> (mint via control create_session).`)
 	assert.equal((await req('POST', '/api/links', { token: session.token, body: { sessionId: session.id } })).status, 400)
 	assert.equal((await req('POST', '/api/links', { token: session.token, body: { appId: app.id } })).status, 400)
 	assert.equal((await req('DELETE', '/api/links', { token: session.token, body: { appId: app.id } })).status, 400)
@@ -358,7 +358,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	assert.match(restServicesConnect.data.connectUrl, /^https?:\/\/[^/]+\/providers\/google\/connect\?code=/)
 	assert.equal((await req('POST', '/api/apps', { token: session.token, body: { provider: 'google', services: ['bogus'] } })).status, 400)
 	for (const badProv of ['self', 'sessions', 'my.api']) {
-		assert.equal((await mcp(session.token, 'admin', { action: 'connect_app', provider: badProv, credentials: 'sk', baseUrl: 'https://api.stripe.com' })).isError, true)
+		assert.equal((await mcp(session.token, 'control', { action: 'connect_app', provider: badProv, credentials: 'sk', baseUrl: 'https://api.stripe.com' })).isError, true)
 	}
 	for (const badCreds of ['', '   ', 'tok\r\ninj: 1', {}, { bearer: 'a', basic: 'u:p' }, { basic: 'nocolon' }, { basic: ' : ' }, { headers: { connection: 'close' } }, { headers: { host: 'evil.com' } }, { headers: { cookie: 'x=1\r\ninj: 1' } }, { headers: { Cookie: 'a=1', cookie: 'b=2' } }, { query: { ApiKey: '1', apikey: '2' } }]) {
 		assert.equal((await req('POST', '/api/apps', { token: session.token, body: { provider: 'stripe', credentials: badCreds, baseUrl: 'https://api.stripe.com' } })).status, 400)
@@ -367,7 +367,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	assert.equal(cookieAppRes.status, 201)
 	assert.deepEqual(db.apps.get(cookieAppRes.data.app.id).credentials.headers, { cookie: 'sid=abc123' })
 	assert.ok(db.links.listBySessionId(session.id).some(l => l.appId === cookieAppRes.data.app.id), 'inline static connect_app links to calling session by default')
-	const unlinkedInline = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'stripe', credentials: 'sk_unlinked', baseUrl: 'https://api.stripe.com', link: false })).content[0].text).app
+	const unlinkedInline = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'stripe', credentials: 'sk_unlinked', baseUrl: 'https://api.stripe.com', link: false })).content[0].text).app
 	assert.equal(db.links.listBySessionId(session.id).some(l => l.appId === unlinkedInline.id), false, 'inline static connect_app respects link: false')
 	const unlinkedRest = await req('POST', '/api/apps', { token: session.token, body: { provider: 'stripe', credentials: 'sk_rest_unlinked', baseUrl: 'https://api.stripe.com', link: false } })
 	assert.equal(unlinkedRest.status, 201)
@@ -377,7 +377,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	assert.equal(db.apps.get(spaceBasic.data.app.id).credentials.headers.authorization, `Basic ${Buffer.from(' user:pass ').toString('base64')}`)
 	const multiStripeTools = await req('POST', '/mcp', { token: session.token, body: { jsonrpc: '2.0', id: 52, method: 'tools/list', params: {} } })
 	const multiStripeTool = multiStripeTools.data.result.tools.find(t => t.name === 'stripe_api')
-	assert.match(multiStripeTool.description, new RegExp(`Direct HTTP \\(code mode\\): ${baseUrl().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}/api/stripe/<url> with Authorization: Bearer <token> and X-Upstream-App: <id> \\(mint via admin create_session\\)\\.$`))
+	assert.match(multiStripeTool.description, new RegExp(`Direct HTTP \\(code mode\\): ${baseUrl().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}/api/stripe/<url> with Authorization: Bearer <token> and X-Upstream-App: <id> \\(mint via control create_session\\)\\.$`))
 	await withEnv({ UPSTREAM_TIMEOUT_MS: undefined }, () => assert.equal(utilMod.positiveNumberEnv('UPSTREAM_TIMEOUT_MS', 60000), 60000))
 	await withEnv({ UPSTREAM_TIMEOUT_MS: '  ' }, () => assert.equal(utilMod.positiveNumberEnv('UPSTREAM_TIMEOUT_MS', 60000), 60000))
 	await withEnv({ UPSTREAM_TIMEOUT_MS: '25' }, () => assert.equal(utilMod.positiveNumberEnv('UPSTREAM_TIMEOUT_MS', 60000), 25))
@@ -393,7 +393,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	db.links.create({ sessionId: mixedSess.id, appId: ghStatic.id })
 	const mixedTools = await req('POST', '/mcp', { token: mixedSess.token, body: { jsonrpc: '2.0', id: 50, method: 'tools/list', params: {} } })
 	const ghTool = mixedTools.data.result.tools.find(t => t.name === 'github_api')
-	assert.equal(ghTool.description, `Make HTTP requests to GitHub APIs. Automatically attaches the configured GitHub credentials. Linked apps: Personal (octo) [id=${ghOauth.id}, https://api.github.com], Acme GHE [id=${ghStatic.id}, https://github.acme.com/api/v3]. Direct HTTP (code mode): ${baseUrl()}/api/github/<url> with Authorization: Bearer <token> and X-Upstream-App: <id>.`)
+	assert.equal(ghTool.description, `Make HTTP requests to GitHub APIs. Automatically attaches the configured GitHub credentials. Linked apps: Personal (octo) [id=${ghOauth.id}, https://api.github.com], Acme GHE [id=${ghStatic.id}, https://github.acme.com/api/v3]. Direct HTTP (code mode): ${baseUrl()}/api/github/<url> with Authorization: Bearer <token> and X-Upstream-App: <id> (mint via control create_session).`)
 	assert.equal(ghTool.inputSchema.properties.url.description, "Target HTTPS URL or relative path against the linked app's base URL.")
 	assert.equal(upd.scopes, null)
 	const oldLog = db.logs.create({ userId: user.id, sessionId: session.id, appId: app.id, provider: 'stripe', method: 'GET', url: 'https://api.stripe.com/old', allowed: true, status: 200 })

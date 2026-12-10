@@ -11,13 +11,21 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 	const app = db.apps.create({ userId: user.id, provider: 'google', type: 'oauth', name: 'G', expiresAt: Date.now() + 3600000 })
 	db.links.create({ sessionId: admin.id, appId: app.id })
 	db.links.create({ sessionId: worker.id, appId: app.id })
-	const adminTools = (await req('POST', '/mcp', { token: admin.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })).data.result.tools.map(t => t.name)
-	const workerTools = (await req('POST', '/mcp', { token: worker.token, body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} } })).data.result.tools.map(t => t.name)
-	assert.deepEqual(adminTools, ['admin', 'google_api'])
-	assert.deepEqual(workerTools, ['google_api'])
+	const adminToolList = (await req('POST', '/mcp', { token: admin.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })).data.result.tools
+	const workerToolList = (await req('POST', '/mcp', { token: worker.token, body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} } })).data.result.tools
+	assert.deepEqual(adminToolList.map(t => t.name), ['control', 'google_api'])
+	assert.deepEqual(workerToolList.map(t => t.name), ['control', 'google_api'])
+	const adminControl = adminToolList.find(t => t.name === 'control')
+	const workerControl = workerToolList.find(t => t.name === 'control')
+	assert.ok(adminControl.inputSchema.properties.action.enum.includes('update_app'))
+	assert.ok(adminControl.inputSchema.properties.action.enum.includes('list_logs'))
+	assert.deepEqual(workerControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'revoke_session'])
+	assert.equal(workerControl.inputSchema.properties.admin, undefined)
+	const workerListed = JSON.parse((await mcp(worker.token, 'control', { action: 'list_sessions' })).content[0].text).sessions
+	assert.deepEqual(workerListed.map(s => s.id), [worker.id])
 	for (const args of [
-		{ action: 'list_sessions' },
 		{ action: 'get_session', sessionId: admin.id },
+		{ action: 'create_session', admin: true },
 		{ action: 'revoke_session', sessionId: admin.id },
 		{ action: 'revoke_session', allOthers: true },
 		{ action: 'update_session', admin: true },
@@ -27,25 +35,113 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 		{ action: 'share_app', appId: app.id, account: 'other@example.com' },
 		{ action: 'list_logs', sessionId: admin.id }
 	]) {
-		const res = await mcp(worker.token, 'admin', args)
+		const res = await mcp(worker.token, 'control', args)
 		assert.equal(res.isError, true, `Non-admin must be blocked from ${args.action}`)
 		assert.match(res.content[0].text, /requires admin privileges/)
 	}
-	assert.equal((await mcp(worker.token, 'admin', { action: 'update_session', name: 'Renamed Self' })).isError, undefined)
-	assert.equal((await mcp(worker.token, 'admin', { action: 'get_session', sessionId: worker.id })).isError, undefined)
-	assert.equal((await mcp(worker.token, 'admin', { action: 'revoke_session', sessionId: worker.id })).isError, undefined)
+	assert.equal((await mcp(worker.token, 'control', { action: 'update_session', name: 'Renamed Self' })).isError, undefined)
+	assert.equal((await mcp(worker.token, 'control', { action: 'get_session', sessionId: worker.id })).isError, undefined)
+	assert.equal((await mcp(worker.token, 'control', { action: 'revoke_session', sessionId: worker.id })).isError, undefined)
 	assert.equal(db.sessions.get(worker.id), null)
+})
+
+test('non-admin privilege attenuation enforces monotonic policy ceilings, app subset, TTL cap, and child lifecycle', async () => {
+	await withUpstream((upReq, res) => {
+		res.writeHead(200, { 'content-type': 'application/json' })
+		res.end(JSON.stringify({ method: upReq.method, url: upReq.url }))
+	}, async ({ url: upstreamUrl }) => {
+		const owner = createTestSession({ account: 'attenuate@example.com', admin: true })
+		const stripeApp = JSON.parse((await mcp(owner.session.token, 'control', {
+			action: 'connect_app',
+			provider: 'stripe',
+			name: 'Stripe',
+			credentials: 'sk_attenuate',
+			baseUrl: upstreamUrl,
+			link: false
+		})).content[0].text).app
+		const unlinkedApp = JSON.parse((await mcp(owner.session.token, 'control', {
+			action: 'connect_app',
+			provider: 'github',
+			name: 'Secret GH',
+			credentials: 'ghp_secret',
+			baseUrl: upstreamUrl,
+			link: false
+		})).content[0].text).app
+		const worker = JSON.parse((await mcp(owner.session.token, 'control', {
+			action: 'create_session',
+			name: 'Worker',
+			linkAppIds: [stripeApp.id],
+			policy: [
+				{ action: 'allow', methods: ['GET'], path: '/v1/**' },
+				{ action: 'allow', methods: ['POST'], path: '/v1/customers/**' }
+			],
+			ttl: 120
+		})).content[0].text).session
+		const escAdmin = await mcp(worker.token, 'control', { action: 'create_session', admin: true, linkAppIds: [stripeApp.id] })
+		assert.equal(escAdmin.isError, true)
+		assert.match(escAdmin.content[0].text, /requires admin privileges/)
+		const escApp = await mcp(worker.token, 'control', { action: 'create_session', linkAppIds: [unlinkedApp.id] })
+		assert.equal(escApp.isError, true)
+		assert.match(escApp.content[0].text, /not linked to this session/)
+		const childNarrow = JSON.parse((await mcp(worker.token, 'control', {
+			action: 'create_session',
+			name: 'Narrow Child',
+			linkAppIds: [stripeApp.id],
+			policy: [{ action: 'allow', methods: ['GET'], path: '/v1/customers/**' }],
+			ttl: 3600
+		})).content[0].text).session
+		assert.equal(childNarrow.parentId, worker.id)
+		assert.equal(childNarrow.admin, false)
+		assert.ok(childNarrow.expiresAt <= worker.expiresAt, 'child TTL must not exceed parent expiresAt')
+		const childNoTtl = JSON.parse((await mcp(worker.token, 'control', {
+			action: 'create_session',
+			name: 'Wide Child',
+			linkAppIds: [stripeApp.id]
+		})).content[0].text).session
+		assert.equal(childNoTtl.expiresAt, worker.expiresAt, 'omitted child TTL must inherit parent expiresAt')
+		assert.equal((await req('GET', '/api/stripe/v1/customers/123', { token: childNarrow.token })).status, 200)
+		assert.equal((await req('GET', '/api/stripe/v1/invoices/123', { token: childNarrow.token })).status, 403)
+		assert.equal((await req('POST', '/api/stripe/v1/customers', { token: childNarrow.token, body: {} })).status, 403)
+		assert.equal((await req('GET', '/api/stripe/v1/invoices/123', { token: childNoTtl.token })).status, 200)
+		assert.equal((await req('POST', '/api/stripe/v1/customers', { token: childNoTtl.token, body: {} })).status, 200)
+		const wideDelete = await req('DELETE', '/api/stripe/v1/customers/123', { token: childNoTtl.token })
+		assert.equal(wideDelete.status, 403)
+		assert.match(wideDelete.data.error, /Policy violation/)
+		const grandchild = JSON.parse((await mcp(childNarrow.token, 'control', {
+			action: 'create_session',
+			name: 'Grandchild',
+			linkAppIds: [stripeApp.id]
+		})).content[0].text).session
+		assert.equal((await req('GET', '/api/stripe/v1/customers/123', { token: grandchild.token })).status, 200)
+		const gcInvoice = await req('GET', '/api/stripe/v1/invoices/123', { token: grandchild.token })
+		assert.equal(gcInvoice.status, 403)
+		assert.match(gcInvoice.data.error, /Policy violation/)
+		const gcPost = await req('POST', '/api/stripe/v1/customers', { token: grandchild.token, body: {} })
+		assert.equal(gcPost.status, 403)
+		assert.match(gcPost.data.error, /Policy violation/)
+		const workerSessions = JSON.parse((await mcp(worker.token, 'control', { action: 'list_sessions' })).content[0].text).sessions
+		const workerSessionIds = workerSessions.map(s => s.id)
+		assert.ok(workerSessionIds.includes(worker.id))
+		assert.ok(workerSessionIds.includes(childNarrow.id))
+		assert.ok(workerSessionIds.includes(childNoTtl.id))
+		assert.ok(!workerSessionIds.includes(owner.session.id))
+		assert.ok(!workerSessionIds.includes(grandchild.id))
+		assert.equal((await mcp(worker.token, 'control', { action: 'get_session', sessionId: childNarrow.id })).isError, undefined)
+		assert.equal((await mcp(childNoTtl.token, 'control', { action: 'revoke_session', sessionId: worker.id })).isError, true)
+		assert.equal((await mcp(worker.token, 'control', { action: 'revoke_session', sessionId: childNarrow.id })).isError, undefined)
+		assert.equal(db.sessions.get(childNarrow.id), null)
+	})
 })
 
 test('cross-tenant isolation blocks access to other users sessions, apps, links, and shares', async () => {
 	const tenantA = createTestSession({ account: 'tenant-a@example.com', admin: true })
 	const tenantB = createTestSession({ account: 'tenant-b@example.com', admin: true })
-	const childA = JSON.parse((await mcp(tenantA.session.token, 'admin', { action: 'create_session', name: 'Worker A', linkAppIds: [tenantA.app.id] })).content[0].text).session
-	assert.equal((await mcp(tenantB.session.token, 'admin', { action: 'get_session', sessionId: tenantA.session.id })).isError, true)
-	assert.equal((await mcp(tenantB.session.token, 'admin', { action: 'unlink_app', sessionId: childA.id, appId: tenantA.app.id })).isError, true)
-	assert.equal((await mcp(tenantA.session.token, 'admin', { action: 'unlink_app', sessionId: childA.id, appId: tenantB.app.id })).isError, true)
-	assert.equal((await mcp(tenantB.session.token, 'admin', { action: 'update_app', appId: tenantA.app.id, name: 'Hijack' })).isError, true)
-	assert.equal((await mcp(tenantB.session.token, 'admin', { action: 'share_app', appId: tenantA.app.id, account: 'eve@example.com' })).isError, true)
+	const childA = JSON.parse((await mcp(tenantA.session.token, 'control', { action: 'create_session', name: 'Worker A', linkAppIds: [tenantA.app.id] })).content[0].text).session
+	assert.equal((await mcp(tenantB.session.token, 'control', { action: 'get_session', sessionId: tenantA.session.id })).isError, true)
+	assert.equal((await mcp(tenantB.session.token, 'control', { action: 'unlink_app', sessionId: childA.id, appId: tenantA.app.id })).isError, true)
+	assert.equal((await mcp(tenantA.session.token, 'control', { action: 'unlink_app', sessionId: childA.id, appId: tenantB.app.id })).isError, true)
+	assert.equal((await mcp(tenantB.session.token, 'control', { action: 'update_app', appId: tenantA.app.id, name: 'Hijack' })).isError, true)
+	assert.equal((await mcp(tenantB.session.token, 'control', { action: 'share_app', appId: tenantA.app.id, account: 'eve@example.com' })).isError, true)
 	assert.equal((await mcp(tenantB.session.token, 'google_api', { url: 'https://www.googleapis.com/drive/v3/files', app: tenantA.app.id })).isError, true)
 	assert.equal(db.links.listBySessionId(childA.id).length, 1)
 })
@@ -56,7 +152,7 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		res.end(JSON.stringify({ ok: true, path: upReq.url }))
 	}, async ({ url: upstreamUrl }) => {
 		const sarah = createTestSession({ account: 'sarah-share@acme.com', admin: true, withApp: false })
-		const sarahApp = JSON.parse((await mcp(sarah.session.token, 'admin', {
+		const sarahApp = JSON.parse((await mcp(sarah.session.token, 'control', {
 			action: 'connect_app',
 			provider: 'stripe',
 			name: 'Acme Stripe',
@@ -65,7 +161,7 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		})).content[0].text).app
 		assert.equal('account' in sarahApp, false)
 		const usersBefore = db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n
-		const shareRes = JSON.parse((await mcp(sarah.session.token, 'admin', {
+		const shareRes = JSON.parse((await mcp(sarah.session.token, 'control', {
 			action: 'share_app',
 			appId: sarahApp.id,
 			account: 'dan-share@acme.com',
@@ -78,7 +174,7 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, usersBefore, 'Pending share must never create stub users')
 		const dan = db.logins.resolveUser('google', 'dan-share@acme.com', { allowUnscoped: true })
 		const danAdmin = db.sessions.create({ userId: dan.id, admin: 1 })
-		const danListed = JSON.parse((await mcp(danAdmin.token, 'admin', { action: 'list_apps' })).content[0].text).apps
+		const danListed = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_apps' })).content[0].text).apps
 		assert.equal(danListed.length, 1)
 		assert.equal(danListed[0].id, shareRes.shareId)
 		assert.equal(JSON.stringify(danListed[0]).includes('sk_live_sarah_secret'), false)
@@ -89,7 +185,7 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		]) {
 			assert.equal((await mcp(danAdmin.token, 'admin', forbidden)).isError, true, `Recipient must not perform ${forbidden.action} on shared app`)
 		}
-		const danAgent = JSON.parse((await mcp(danAdmin.token, 'admin', {
+		const danAgent = JSON.parse((await mcp(danAdmin.token, 'control', {
 			action: 'create_session',
 			name: 'Dan Agent',
 			linkAppIds: [shareRes.shareId],
@@ -105,42 +201,42 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/customers/c1' })).isError, undefined)
 		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/invoices/i1', method: 'POST' })).isError, true, 'Owner ceiling denies POST even if session allows it')
 		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/invoices/i1', method: 'GET' })).isError, true, 'Session policy denies GET /invoices even if owner ceiling allows it')
-		const danLogs = JSON.parse((await mcp(danAdmin.token, 'admin', { action: 'list_logs' })).content[0].text).logs
+		const danLogs = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_logs' })).content[0].text).logs
 		assert.ok(danLogs.every(l => l.appId === shareRes.shareId), 'Recipient logs expose shareId and never owner appId')
-		assert.equal(JSON.parse((await mcp(danAdmin.token, 'admin', { action: 'list_logs', appId: sarahApp.id })).content[0].text).logs.length, 0)
+		assert.equal(JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_logs', appId: sarahApp.id })).content[0].text).logs.length, 0)
 		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/customers/c1', app: sarahApp.id })).isError, true, 'Owner upstream appId must be rejected on shared app proxy')
 		assert.equal((await req('GET', '/api/stripe/v1/customers/c1', { token: danAgent.token, headers: { 'x-upstream-app': sarahApp.id } })).status, 404)
 		db.logins.upsert({ userId: dan.id, provider: 'github', account: 'dan-public-handle' })
-		const privApp = JSON.parse((await mcp(sarah.session.token, 'admin', {
+		const privApp = JSON.parse((await mcp(sarah.session.token, 'control', {
 			action: 'connect_app',
 			provider: 'stripe',
 			credentials: 'sk_priv',
 			baseUrl: upstreamUrl
 		})).content[0].text).app
 		await withEnv({ GITHUB_CLIENT_ID: 'gh-id', GITHUB_CLIENT_SECRET: 'gh-sec' }, async () => {
-			const privShare = JSON.parse((await mcp(sarah.session.token, 'admin', {
+			const privShare = JSON.parse((await mcp(sarah.session.token, 'control', {
 				action: 'share_app',
 				appId: privApp.id,
 				account: 'github:dan-public-handle',
 				policy: [{ action: 'allow', methods: ['GET'] }]
 			})).content[0].text)
-			const danPubSess = JSON.parse((await mcp(danAdmin.token, 'admin', { action: 'create_session', linkAppIds: [privShare.shareId] })).content[0].text).session
+			const danPubSess = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'create_session', linkAppIds: [privShare.shareId] })).content[0].text).session
 			await mcp(danPubSess.token, 'stripe_api', { url: '/v1/customers/priv' })
-			const danMultiSess = JSON.parse((await mcp(danAdmin.token, 'admin', { action: 'create_session', linkAppIds: [privShare.shareId, shareRes.shareId] })).content[0].text).session
+			const danMultiSess = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'create_session', linkAppIds: [privShare.shareId, shareRes.shareId] })).content[0].text).session
 			const multiShareErr = await mcp(danMultiSess.token, 'stripe_api', { url: '/v1/customers/priv' })
 			assert.equal(multiShareErr.isError, true)
 			assert.ok(multiShareErr.content[0].text.includes(`id=${privShare.shareId}`) && multiShareErr.content[0].text.includes(`id=${shareRes.shareId}`))
 			assert.equal(multiShareErr.content[0].text.includes(privApp.id) || multiShareErr.content[0].text.includes(sarahApp.id), false, 'Multi-share ambiguity error must never leak owner appIds')
 			assert.equal((await mcp(danMultiSess.token, 'stripe_api', { url: '/v1/customers/priv', app: privShare.shareId })).isError, undefined)
 			db.sessions.remove(danMultiSess.id)
-			const ownerPrivLogs = (await mcp(sarah.session.token, 'admin', { action: 'list_logs', appId: privApp.id })).content[0].text
+			const ownerPrivLogs = (await mcp(sarah.session.token, 'control', { action: 'list_logs', appId: privApp.id })).content[0].text
 			assert.equal(ownerPrivLogs.includes('dan-share@acme.com'), false, 'Owner audit logs must not deanonymize recipient primary email across secondary handles')
-			assert.equal(JSON.parse((await mcp(sarah.session.token, 'admin', { action: 'unshare_app', appId: privApp.id, account: 'github:dan-public-handle' })).content[0].text).unshared, true)
-			const ownerLogsPostUnshare = (await mcp(sarah.session.token, 'admin', { action: 'list_logs', appId: privApp.id })).content[0].text
+			assert.equal(JSON.parse((await mcp(sarah.session.token, 'control', { action: 'unshare_app', appId: privApp.id, account: 'github:dan-public-handle' })).content[0].text).unshared, true)
+			const ownerLogsPostUnshare = (await mcp(sarah.session.token, 'control', { action: 'list_logs', appId: privApp.id })).content[0].text
 			assert.equal(ownerLogsPostUnshare.includes('dan-share@acme.com'), false, 'Historical owner logs after unshare must never fall back to recipient primary email')
 			assert.equal(db.shares.get(privShare.shareId), null)
 			assert.equal(db.links.listBySessionId(danPubSess.id).length, 0, 'Unshare cascade-deletes recipient session links')
-			const danLogsPostUnshare = JSON.parse((await mcp(danAdmin.token, 'admin', { action: 'list_logs' })).content[0].text).logs
+			const danLogsPostUnshare = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_logs' })).content[0].text).logs
 			const unsharedEntry = danLogsPostUnshare.find(l => l.sessionId === danPubSess.id)
 			assert.ok(unsharedEntry)
 			assert.equal(unsharedEntry.appId, null, 'Recipient logs after unshare must resolve appId to null instead of owner appId')
@@ -150,19 +246,19 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		assert.ok(db.shares.get(selfPending.id))
 		db.logins.upsert({ userId: sarah.user.id, provider: 'github', account: 'sarah-self-gh' })
 		assert.equal(db.shares.get(selfPending.id), null, 'Linking a login matching an own pending share removes the self-share')
-		await mcp(sarah.session.token, 'admin', { action: 'disconnect_app', appId: sarahApp.id, revoke: false })
+		await mcp(sarah.session.token, 'control', { action: 'disconnect_app', appId: sarahApp.id, revoke: false })
 		assert.equal(db.shares.get(shareRes.shareId), null, 'Deleting upstream app cascade-deletes downstream shares')
 		assert.equal(db.links.listBySessionId(danAgent.id).length, 0)
 		const expiredG = db.apps.create({ userId: sarah.user.id, provider: 'google', type: 'oauth', name: 'Expired G', account: 'sarah-share@acme.com', credentials: { accessToken: 'ya29.exp', refreshToken: '1//bad' }, expiresAt: Date.now() - 1000 })
-		const gShare = JSON.parse((await mcp(sarah.session.token, 'admin', { action: 'share_app', appId: expiredG.id, account: 'dan-share@acme.com' })).content[0].text)
-		await mcp(danAdmin.token, 'admin', { action: 'link_app', sessionId: danAgent.id, appId: gShare.shareId })
+		const gShare = JSON.parse((await mcp(sarah.session.token, 'control', { action: 'share_app', appId: expiredG.id, account: 'dan-share@acme.com' })).content[0].text)
+		await mcp(danAdmin.token, 'control', { action: 'link_app', sessionId: danAgent.id, appId: gShare.shareId })
 		await withMockFetch(() => Response.json({ error: 'invalid_grant' }, { status: 400 }), async () => {
 			const failRes = await mcp(danAgent.token, 'google_api', { url: 'https://www.googleapis.com/drive/v3/files' })
 			assert.equal(failRes.isError, true)
 			assert.equal(failRes.content[0].text.includes(expiredG.id), false, 'Shared refresh error never exposes owner upstreamApp.id')
 			assert.doesNotMatch(failRes.content[0].text, /reauth_app_id/)
 		})
-		await mcp(danAdmin.token, 'admin', { action: 'disconnect_app', appId: gShare.shareId })
+		await mcp(danAdmin.token, 'control', { action: 'disconnect_app', appId: gShare.shareId })
 		assert.equal(db.shares.get(gShare.shareId), null)
 		assert.ok(db.apps.get(expiredG.id), 'Recipient disconnecting share never deletes owner upstream app')
 	})
@@ -189,7 +285,7 @@ test('SSO_DOMAINS pinning prevents wrong-IdP login/linking, claim hijacking, and
 			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${okState}`)).status, 200)
 			const corpUser = db.logins.findUserByAccount('alice@corp.com', 'google')
 			const corpAdmin = db.sessions.create({ userId: corpUser.id, admin: 1 })
-			assert.equal((await mcp(corpAdmin.token, 'admin', { action: 'link_login', provider: 'github' })).isError, true)
+			assert.equal((await mcp(corpAdmin.token, 'control', { action: 'link_login', provider: 'github' })).isError, true)
 			const ssoBlockedSetup = db.states.createState({ mode: 'setup_link', sessionId: corpAdmin.id, provider: 'github' })
 			assert.equal((await origFetch(`${baseUrl()}/oauth/authorize?code=${ssoBlockedSetup}`)).status, 403)
 			const unconstrainedSetup = db.states.createState({ mode: 'setup_link', sessionId: corpAdmin.id })
@@ -232,8 +328,8 @@ test('SSO_DOMAINS pinning prevents wrong-IdP login/linking, claim hijacking, and
 			const strictUser = db.logins.resolveUser('google', 'boss@strictcorp.com')
 			const strictAdmin = db.sessions.create({ userId: strictUser.id, admin: 1 })
 			const strictApp = db.apps.create({ userId: strictUser.id, provider: 'stripe', type: 'static', baseUrl: 'https://api.stripe.com', credentials: { headers: { authorization: 'Bearer sk' } } })
-			assert.equal((await mcp(strictAdmin.token, 'admin', { action: 'share_app', appId: strictApp.id, account: 'ext', provider: 'github' })).isError, true)
-			assert.equal((await mcp(strictAdmin.token, 'admin', { action: 'share_app', appId: strictApp.id, account: 'ally@partner.io' })).isError, true)
+			assert.equal((await mcp(strictAdmin.token, 'control', { action: 'share_app', appId: strictApp.id, account: 'ext', provider: 'github' })).isError, true)
+			assert.equal((await mcp(strictAdmin.token, 'control', { action: 'share_app', appId: strictApp.id, account: 'ally@partner.io' })).isError, true)
 		})
 	})
 })
@@ -283,7 +379,7 @@ test('login-key lifecycle, lockout guard, verified-email pending claim guard, an
 			const newer = db.logins.resolveUser('github', 'accidental-new-gh')
 			const newerSess = db.sessions.create({ userId: newer.id, admin: 1 })
 			const absorbedApp = db.apps.create({ userId: newer.id, provider: 'linear', type: 'static', baseUrl: 'https://api.linear.app', credentials: { headers: { authorization: 'lin_absorbed' } } })
-			await mcp(olderSess.token, 'admin', { action: 'share_app', appId: olderApp.id, account: 'github:accidental-new-gh' })
+			await mcp(olderSess.token, 'control', { action: 'share_app', appId: olderApp.id, account: 'github:accidental-new-gh' })
 			const looserShare = db.shares.upsert({ userId: newer.id, account: 'accidental-new-gh', authProvider: 'github', appId: shayApp.id, policy: [{ action: 'allow', path: '/v1/*' }] })
 			const stricterShare = db.shares.upsert({ userId: older.id, account: 'primary-owner@example.com', authProvider: 'google', appId: shayApp.id, policy: [{ action: 'allow', methods: ['GET'], path: '/v1/charges' }] })
 			const olderWorker = db.sessions.create({ userId: older.id, admin: 0 })
@@ -304,7 +400,7 @@ test('login-key lifecycle, lockout guard, verified-email pending claim guard, an
 			assert.equal(db.users.get(newer.id), null)
 			assert.equal(db.apps.get(absorbedApp.id).userId, older.id)
 			assert.deepEqual(db.apps.get(absorbedApp.id).credentials.headers, { authorization: 'lin_absorbed' }, 'Re-parented app decrypts cleanly')
-			const mergedApps = JSON.parse((await mcp(newerSess.token, 'admin', { action: 'list_apps' })).content[0].text).apps
+			const mergedApps = JSON.parse((await mcp(newerSess.token, 'control', { action: 'list_apps' })).content[0].text).apps
 			assert.equal(mergedApps.some(a => a.type === 'share' && a.name === 'Older Stripe'), false, 'Self-shares cleaned up on merge')
 			assert.ok(db.shares.get(looserShare.id) && !db.shares.get(stricterShare.id))
 			assert.deepEqual(db.links.listBySessionId(olderWorker.id), [], 'Conflicting share link with different policy drops fail-closed on merge')
@@ -358,7 +454,7 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 			{ action: 'deny', methods: ['POST'], body: { dangerous: true }, description: 'Dangerous payload blocked on app' },
 			{ action: 'allow', path: '/v1/**' }
 		]
-		const inlineStatic = JSON.parse((await mcp(owner.session.token, 'admin', {
+		const inlineStatic = JSON.parse((await mcp(owner.session.token, 'control', {
 			action: 'connect_app',
 			provider: 'stripe',
 			name: 'Guarded Stripe',
@@ -367,20 +463,20 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 			policy: appPolicy
 		})).content[0].text).app
 		assert.deepEqual(inlineStatic.policy, appPolicy)
-		await mcp(owner.session.token, 'admin', { action: 'link_app', sessionId: owner.session.id, appId: inlineStatic.id })
-		const worker = JSON.parse((await mcp(owner.session.token, 'admin', {
+		await mcp(owner.session.token, 'control', { action: 'link_app', sessionId: owner.session.id, appId: inlineStatic.id })
+		const worker = JSON.parse((await mcp(owner.session.token, 'control', {
 			action: 'create_session',
 			name: 'Unrestricted Link Worker',
 			linkAppIds: [inlineStatic.id]
 		})).content[0].text).session
 		const sharePolicy = [{ action: 'allow', methods: ['GET', 'POST', 'DELETE'], path: '/v1/customers/**' }]
-		const share = JSON.parse((await mcp(owner.session.token, 'admin', {
+		const share = JSON.parse((await mcp(owner.session.token, 'control', {
 			action: 'share_app',
 			appId: inlineStatic.id,
 			account: 'app-policy-recip@example.com',
 			policy: sharePolicy
 		})).content[0].text)
-		const recipWorker = JSON.parse((await mcp(recip.session.token, 'admin', {
+		const recipWorker = JSON.parse((await mcp(recip.session.token, 'control', {
 			action: 'create_session',
 			name: 'Recip 3-Layer Worker',
 			linkAppIds: [share.shareId],
@@ -406,21 +502,21 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/customers/c_1', method: 'DELETE' })).isError, true, 'App policy blocks DELETE even when share and link allow')
 		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/charges', method: 'GET' })).isError, true, 'Share policy still blocks /v1/charges even when app allows')
 		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/customers/secret/1', method: 'GET' })).isError, true, 'Link policy still blocks /v1/customers/secret/**')
-		const ownerApps = JSON.parse((await mcp(owner.session.token, 'admin', { action: 'list_apps' })).content[0].text).apps
+		const ownerApps = JSON.parse((await mcp(owner.session.token, 'control', { action: 'list_apps' })).content[0].text).apps
 		assert.deepEqual(ownerApps.find(a => a.id === inlineStatic.id).policy, appPolicy)
-		const recipApps = JSON.parse((await mcp(recip.session.token, 'admin', { action: 'list_apps' })).content[0].text).apps
+		const recipApps = JSON.parse((await mcp(recip.session.token, 'control', { action: 'list_apps' })).content[0].text).apps
 		const recipShareEntry = recipApps.find(a => a.id === share.shareId)
 		assert.deepEqual(recipShareEntry.appPolicy, appPolicy)
 		assert.deepEqual(recipShareEntry.policy, sharePolicy)
-		const recipSessionInfo = JSON.parse((await mcp(recip.session.token, 'admin', { action: 'get_session', sessionId: recipWorker.id })).content[0].text).session
+		const recipSessionInfo = JSON.parse((await mcp(recip.session.token, 'control', { action: 'get_session', sessionId: recipWorker.id })).content[0].text).session
 		const recipLinkEntry = recipSessionInfo.apps[0]
 		assert.deepEqual(recipLinkEntry.appPolicy, appPolicy)
 		assert.deepEqual(recipLinkEntry.sharePolicy, sharePolicy)
 		assert.equal(recipLinkEntry.policy.length, 2)
-		const ownerWhoami = JSON.parse((await mcp(owner.session.token, 'admin', { action: 'whoami' })).content[0].text).session
+		const ownerWhoami = JSON.parse((await mcp(owner.session.token, 'control', { action: 'whoami' })).content[0].text).session
 		assert.deepEqual(ownerWhoami.apps[0].appPolicy, appPolicy)
 		assert.equal(ownerWhoami.apps[0].policy, null)
-		const browserStaticStart = JSON.parse((await mcp(owner.session.token, 'admin', {
+		const browserStaticStart = JSON.parse((await mcp(owner.session.token, 'control', {
 			action: 'connect_app',
 			provider: 'notion',
 			name: 'Browser Notion',
@@ -433,7 +529,7 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		})
 		assert.equal(browserSubmit.status, 200)
 		assert.deepEqual(JSON.parse(db.apps.get(browserSubmit.data.appId).policy), [{ action: 'allow', methods: ['GET'] }])
-		const rotateStart = JSON.parse((await mcp(owner.session.token, 'admin', { action: 'connect_app', appId: browserSubmit.data.appId })).content[0].text)
+		const rotateStart = JSON.parse((await mcp(owner.session.token, 'control', { action: 'connect_app', appId: browserSubmit.data.appId })).content[0].text)
 		await req('POST', '/apps/connect', {
 			headers: { 'content-type': 'application/json', origin: baseUrl() },
 			body: { code: new URL(rotateStart.connectUrl).searchParams.get('code'), credentials: 'secret_notion_v2' }
@@ -444,7 +540,7 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		assert.equal(cleared.data.app.policy, null)
 		assert.equal((await mcp(worker.token, 'stripe_api', { url: '/v1/charges/ch_1', method: 'DELETE' })).isError, undefined, 'Clearing app policy lifts block immediately')
 		const oauthPolicy = [{ action: 'allow', methods: ['GET'], origin: 'https://www.googleapis.com', path: '/drive/**' }]
-		const oauthConnect = JSON.parse((await mcp(owner.session.token, 'admin', {
+		const oauthConnect = JSON.parse((await mcp(owner.session.token, 'control', {
 			action: 'connect_app',
 			provider: 'google',
 			name: 'Policy Google',
@@ -469,7 +565,7 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		const gUpdated = await req('PATCH', `/api/apps/${gApp.id}`, { token: owner.session.token, body: { policy: [{ action: 'allow', methods: ['GET'], origin: 'https://www.googleapis.com', path: '/calendar/**' }] } })
 		assert.equal(gUpdated.status, 200, 'update_app allows changing policy on OAuth apps')
 		assert.equal(gUpdated.data.app.policy[0].path, '/calendar/**')
-		const gReauth = JSON.parse((await mcp(owner.session.token, 'admin', { action: 'connect_app', appId: gApp.id })).content[0].text)
+		const gReauth = JSON.parse((await mcp(owner.session.token, 'control', { action: 'connect_app', appId: gApp.id })).content[0].text)
 		const reauthConsent = await req('POST', '/providers/google/consent', {
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
 			body: new URLSearchParams({ code: new URL(gReauth.connectUrl).searchParams.get('code') }).toString(),
@@ -497,14 +593,14 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 			})
 			assert.deepEqual(JSON.parse(db.apps.get(gApp.id).policy), gUpdated.data.app.policy, 'OAuth token refresh preserves app policy')
 		})
-		const clearedShare = JSON.parse((await mcp(owner.session.token, 'admin', {
+		const clearedShare = JSON.parse((await mcp(owner.session.token, 'control', {
 			action: 'share_app',
 			appId: inlineStatic.id,
 			account: 'app-policy-recip@example.com',
 			policy: null
 		})).content[0].text)
 		assert.equal(clearedShare.policy, null, 'share_app supports clearing share policy with null')
-		const clearedShareSession = JSON.parse((await mcp(recip.session.token, 'admin', { action: 'get_session', sessionId: recipWorker.id })).content[0].text).session
+		const clearedShareSession = JSON.parse((await mcp(recip.session.token, 'control', { action: 'get_session', sessionId: recipWorker.id })).content[0].text).session
 		assert.equal('sharePolicy' in clearedShareSession.apps[0], false)
 		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/charges', method: 'GET' })).isError, undefined, 'Clearing share policy lifts share block immediately while app and link allow')
 	})

@@ -14,6 +14,7 @@ export {
 	findRevocable,
 	refresh,
 	listByUserId,
+	listByParentId,
 	update,
 	remove,
 	prune
@@ -23,6 +24,7 @@ const CREATE_SESSIONS_SQL = `
 	CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
+		parent_id TEXT,
 		name TEXT,
 		token_hash TEXT UNIQUE NOT NULL,
 		refresh_hash TEXT,
@@ -32,7 +34,8 @@ const CREATE_SESSIONS_SQL = `
 		ua TEXT,
 		created TEXT NOT NULL,
 		updated TEXT NOT NULL,
-		FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+		FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+		FOREIGN KEY(parent_id) REFERENCES sessions(id) ON DELETE SET NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 	CREATE INDEX IF NOT EXISTS idx_sessions_refresh ON sessions(refresh_hash);
@@ -67,6 +70,7 @@ function format (row) {
 	return {
 		id: row.id,
 		userId: row.user_id,
+		parentId: row.parent_id || null,
 		name: row.name,
 		token: null,
 		hasRefresh: Boolean(row.refresh_hash),
@@ -82,12 +86,18 @@ function format (row) {
 
 function init () {
 	sqlite.exec(CREATE_SESSIONS_SQL)
+	const cols = sqlite.prepare("PRAGMA table_info('sessions')").all().map(c => c.name)
+	if (!cols.includes('parent_id')) {
+		sqlite.exec('ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id) ON DELETE SET NULL')
+	}
+	sqlite.exec('CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)')
 }
 
 function create (opts = {}) {
 	const {
 		id = randomUUID(),
 		userId,
+		parentId = null,
 		name = null,
 		refreshToken = null,
 		expiresAt = null,
@@ -100,9 +110,9 @@ function create (opts = {}) {
 	const refreshHash = refreshToken ? hashSecret(refreshToken) : null
 	const now = new Date().toISOString()
 	sqlite.prepare(`
-		INSERT INTO sessions (id, user_id, name, token_hash, refresh_hash, expires_at, admin, ip, ua, created, updated)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`).run(id, userId, name, tokenHash, refreshHash, expiresAt, admin ? 1 : 0, ip, ua, now, now)
+		INSERT INTO sessions (id, user_id, parent_id, name, token_hash, refresh_hash, expires_at, admin, ip, ua, created, updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`).run(id, userId, parentId, name, tokenHash, refreshHash, expiresAt, admin ? 1 : 0, ip, ua, now, now)
 	const created = get(id)
 	if (!created) return null
 	return {
@@ -236,6 +246,18 @@ function listByUserId (userId) {
 			AND NOT ${staleSessionSql('sessions.')}
 		ORDER BY sessions.created DESC, sessions.rowid DESC
 	`).all(userId, dormantCutoff(now), now)
+	return rows.map(format)
+}
+
+function listByParentId (parentId) {
+	if (!parentId) return []
+	const now = Date.now()
+	const rows = sqlite.prepare(`
+		${SESSION_SELECT}
+		WHERE sessions.parent_id = ?
+			AND NOT ${staleSessionSql('sessions.')}
+		ORDER BY sessions.created DESC, sessions.rowid DESC
+	`).all(parentId, dormantCutoff(now), now)
 	return rows.map(format)
 }
 

@@ -371,7 +371,7 @@ test('two-step /oauth/verify flow, local token fallback gating, and bootstrapLoc
 		const ghOwner = db.logins.resolveUser('github', 'e2e-gh-user')
 		const ghMergedApp = db.apps.create({ userId: ghOwner.id, provider: 'linear', type: 'static', name: 'GH Merged Linear', credentials: { bearer: 'lin_gh' } })
 		assert.equal((await req('GET', '/oauth/authorize?code=invalid-setup-code')).status, 403)
-		const linkRes = JSON.parse((await mcp(ownerAdmin.token, 'admin', { action: 'link_login', provider: 'github', merge: true })).content[0].text)
+		const linkRes = JSON.parse((await mcp(ownerAdmin.token, 'control', { action: 'link_login', provider: 'github', merge: true })).content[0].text)
 		const setupCode = new URL(linkRes.connectUrl).searchParams.get('code')
 		const authPage = await req('GET', `/oauth/authorize?code=${encodeURIComponent(setupCode)}`)
 		assert.equal(authPage.status, 200)
@@ -489,7 +489,7 @@ test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, 
 		assert.equal(db.sessions.getByToken(adminSess.token)?.id, adminSess.id, 'Session token preserved across re-auth')
 		const nonAdminState = db.states.createState({ sessionId: workerSess.id, reauthAppId: app.id, provider: 'google' })
 		assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${nonAdminState}`)).status, 403)
-		const reauthConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'google', appId: app.id })).content[0].text)
+		const reauthConnect = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'google', appId: app.id })).content[0].text)
 		const reauthUrl = new URL(reauthConnect.connectUrl)
 		const reauthHtml = await (await origFetch(`${baseUrl()}${reauthUrl.pathname}${reauthUrl.search}`)).text()
 		const initMatch = reauthHtml.match(/const initData = (\{[^\n]+\})/)
@@ -506,7 +506,7 @@ test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, 
 		const clearParamHtml = await (await origFetch(`${baseUrl()}${reauthUrl.pathname}${reauthUrl.search}&services=`)).text()
 		const clearParamData = JSON.parse(clearParamHtml.match(/const initData = (\{[^\n]+\})/)[1])
 		assert.equal(clearParamData.params.services, '')
-		const presetConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'google', name: 'Preset Google', services: ['gmail', 'calendar:write', 'books'] })).content[0].text)
+		const presetConnect = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'google', name: 'Preset Google', services: ['gmail', 'calendar:write', 'books'] })).content[0].text)
 		const presetUrl = new URL(presetConnect.connectUrl)
 		const presetHtml = await (await origFetch(`${baseUrl()}${presetUrl.pathname}${presetUrl.search}`)).text()
 		const presetData = JSON.parse(presetHtml.match(/const initData = (\{[^\n]+\})/)[1])
@@ -520,12 +520,12 @@ test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, 
 		assert.equal(emptyConsentRes.status, 302)
 		const emptyConsentLoc = new URL(emptyConsentRes.headers.get('location'))
 		assert.equal(emptyConsentLoc.searchParams.get('scope'), 'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile')
-		const reauthPresetConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: app.id, services: ['drive:write'] })).content[0].text)
+		const reauthPresetConnect = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: app.id, services: ['drive:write'] })).content[0].text)
 		const reauthPresetUrl = new URL(reauthPresetConnect.connectUrl)
 		const reauthPresetHtml = await (await origFetch(`${baseUrl()}${reauthPresetUrl.pathname}${reauthPresetUrl.search}`)).text()
 		const reauthPresetData = JSON.parse(reauthPresetHtml.match(/const initData = (\{[^\n]+\})/)[1])
 		assert.equal(reauthPresetData.params.services, 'drive:write', 'connect_app services on appId overrides existing scopes fallback')
-		const connectInfo = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'google', name: 'Work Google' })).content[0].text)
+		const connectInfo = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'google', name: 'Work Google' })).content[0].text)
 		const connectUrl = new URL(connectInfo.connectUrl)
 		const connectCode = connectUrl.searchParams.get('code')
 		assert.ok((await (await origFetch(`${baseUrl()}${connectUrl.pathname}${connectUrl.search}`)).text()).includes('Work Google'))
@@ -544,7 +544,7 @@ test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, 
 		const createdApp = db.apps.listByUserId(adminSess.userId).find(t => t.type === 'oauth' && t.name === 'Work Google')
 		assert.equal(createdApp?.account, 'connected-ui@example.com')
 		assert.ok(db.links.listBySessionId(adminSess.id).some(l => l.appId === createdApp.id), 'connect flow auto-links new OAuth app')
-		const optOutConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'google', name: 'Unlinked Google', link: false })).content[0].text)
+		const optOutConnect = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'google', name: 'Unlinked Google', link: false })).content[0].text)
 		const optOutUrl = new URL(optOutConnect.connectUrl)
 		const optOutCode = optOutUrl.searchParams.get('code')
 		const optOutHtml = await (await origFetch(`${baseUrl()}${optOutUrl.pathname}${optOutUrl.search}`)).text()
@@ -574,7 +574,7 @@ test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, 
 		const unlinkedOauth = db.apps.listByUserId(adminSess.userId).find(t => t.type === 'oauth' && t.name === 'Unlinked Google')
 		assert.ok(unlinkedOauth)
 		assert.equal(db.links.listBySessionId(adminSess.id).some(l => l.appId === unlinkedOauth.id), false, 'unchecked browser OAuth connect must not link app')
-		const reEnableConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'google', name: 'Re-enabled Google', link: false })).content[0].text)
+		const reEnableConnect = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'google', name: 'Re-enabled Google', link: false })).content[0].text)
 		const reEnableForm = new URLSearchParams({ code: new URL(reEnableConnect.connectUrl).searchParams.get('code'), app_name: 'Re-enabled Google' })
 		reEnableForm.append('link', '0')
 		reEnableForm.append('link', '1')
@@ -590,7 +590,7 @@ test('upstream OAuth re-auth account continuity, verified_email, refresh dedup, 
 		assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${reEnableState}`)).status, 200)
 		const reEnabledOauth = db.apps.listByUserId(adminSess.userId).find(t => t.type === 'oauth' && t.name === 'Re-enabled Google')
 		assert.ok(db.links.listBySessionId(adminSess.id).some(l => l.appId === reEnabledOauth.id), 'checking link box in browser OAuth overrides link: false default')
-		const reauthUnlinked = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: unlinkedOauth.id })).content[0].text)
+		const reauthUnlinked = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: unlinkedOauth.id })).content[0].text)
 		const reauthUnlinkedCode = new URL(reauthUnlinked.connectUrl).searchParams.get('code')
 		const reauthUnlinkedInit = JSON.parse((await (await origFetch(`${baseUrl()}${new URL(reauthUnlinked.connectUrl).pathname}${new URL(reauthUnlinked.connectUrl).search}`)).text()).match(/const initData = (\{[^\n]+\})/)[1])
 		assert.equal('link' in reauthUnlinkedInit, false, 'reauth initData must not expose link option')
@@ -756,17 +756,17 @@ test('OAUTH_PROVIDERS separates auth and app roles across authorize, link_login,
 			redirect: 'manual'
 		})
 		assert.equal(ghLoginConsent.status, 400)
-		assert.equal((await mcp(adminSess.token, 'admin', { action: 'link_login', provider: 'github' })).isError, true)
-		assert.equal((await mcp(adminSess.token, 'admin', { action: 'share_app', appId: stripeApp.id, account: 'github:octo' })).isError, true)
+		assert.equal((await mcp(adminSess.token, 'control', { action: 'link_login', provider: 'github' })).isError, true)
+		assert.equal((await mcp(adminSess.token, 'control', { action: 'share_app', appId: stripeApp.id, account: 'github:octo' })).isError, true)
 		await withEnv({ SSO_DOMAINS: 'corp.io:github' }, async () => {
-			assert.equal((await mcp(adminSess.token, 'admin', { action: 'share_app', appId: stripeApp.id, account: 'bob@corp.io' })).isError, true)
+			assert.equal((await mcp(adminSess.token, 'control', { action: 'share_app', appId: stripeApp.id, account: 'bob@corp.io' })).isError, true)
 		})
-		const ghConnect = await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'github' })
+		const ghConnect = await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'github' })
 		assert.equal(ghConnect.isError, undefined)
 		const ghConnectUrl = new URL(JSON.parse(ghConnect.content[0].text).connectUrl)
 		assert.equal((await req('GET', `${ghConnectUrl.pathname}${ghConnectUrl.search}`)).status, 200)
 		const toolsBoth = await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })
-		const bothServicesDesc = toolsBoth.data.result.tools.find(t => t.name === 'admin').inputSchema.properties.services.description
+		const bothServicesDesc = toolsBoth.data.result.tools.find(t => t.name === 'control').inputSchema.properties.services.description
 		assert.match(bothServicesDesc, /github:.*packages \[read, write, delete\]/)
 		const ghConsent = await req('POST', '/providers/github/consent', {
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -774,7 +774,7 @@ test('OAUTH_PROVIDERS separates auth and app roles across authorize, link_login,
 			redirect: 'manual'
 		})
 		assert.equal(ghConsent.status, 302)
-		const ghPresetConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'github', name: 'Preset GitHub', services: ['packages:delete', 'org:admin'] })).content[0].text)
+		const ghPresetConnect = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'github', name: 'Preset GitHub', services: ['packages:delete', 'org:admin'] })).content[0].text)
 		const ghPresetUrl = new URL(ghPresetConnect.connectUrl)
 		const ghConnectRes = await req('GET', `${ghPresetUrl.pathname}${ghPresetUrl.search}`)
 		assert.equal(ghConnectRes.status, 200)
@@ -807,7 +807,7 @@ test('OAUTH_PROVIDERS separates auth and app roles across authorize, link_login,
 		assert.equal(clearedConsent.status, 302)
 		const clearedState = new URL(clearedConsent.headers.get('location')).searchParams.get('state')
 		assert.equal(db.states.getState(clearedState).name, null, 'Clearing app_name to "" overrides preset setup.name')
-		const ghReauthConnect = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: createdGh.id })).content[0].text)
+		const ghReauthConnect = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: createdGh.id })).content[0].text)
 		const ghReauthUrl = new URL(ghReauthConnect.connectUrl)
 		const ghReauthHtml = await req('GET', `${ghReauthUrl.pathname}${ghReauthUrl.search}`)
 		assert.equal(JSON.parse(ghReauthHtml.text.match(/const initData = (\{[^\n]+\})/)[1]).params.services, 'packages:delete,org:admin')
@@ -825,19 +825,19 @@ test('OAUTH_PROVIDERS separates auth and app roles across authorize, link_login,
 			redirect: 'manual'
 		})
 		assert.equal(ghLoginConsent.status, 302)
-		assert.equal((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'github' })).isError, true)
-		assert.equal((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: ghExistingApp.id })).isError, true)
+		assert.equal((await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'github' })).isError, true)
+		assert.equal((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: ghExistingApp.id })).isError, true)
 		assert.equal((await req('GET', '/providers/github/connect')).status, 404)
 		assert.equal((await req('POST', '/providers/github/consent')).status, 404)
 		const connectCbState = db.states.createState({ mode: 'connect', sessionId: adminSess.id, provider: 'github' })
 		assert.equal((await req('GET', `/oauth/callback?code=c&state=${connectCbState}`)).status, 403)
 		const legacyCbState = db.states.createState({ mode: null, sessionId: adminSess.id, provider: 'github' })
 		assert.equal((await req('GET', `/oauth/callback?code=c&state=${legacyCbState}`)).status, 403)
-		const staticGh = await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'github', credentials: 'ghp_static_pat' })
+		const staticGh = await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'github', credentials: 'ghp_static_pat' })
 		assert.equal(staticGh.isError, undefined)
 		assert.equal(JSON.parse(staticGh.content[0].text).app.type, 'static')
 		const toolsGoogleOnly = await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} } })
-		const googleOnlyDesc = toolsGoogleOnly.data.result.tools.find(t => t.name === 'admin').inputSchema.properties.services.description
+		const googleOnlyDesc = toolsGoogleOnly.data.result.tools.find(t => t.name === 'control').inputSchema.properties.services.description
 		assert.match(googleOnlyDesc, /google: /)
 		assert.doesNotMatch(googleOnlyDesc, /github: /)
 	})
@@ -854,7 +854,7 @@ test('OAUTH_PROVIDERS separates auth and app roles across authorize, link_login,
 		})
 		assert.equal(localConsent.status, 302)
 		assert.match(localConsent.headers.get('location'), /^https?:\/\/[^/]+\/oauth\/verify\?code=/)
-		assert.equal((await mcp(adminSess.token, 'admin', { action: 'link_login' })).isError, true)
+		assert.equal((await mcp(adminSess.token, 'control', { action: 'link_login' })).isError, true)
 		db.sqlite.exec('DELETE FROM sessions')
 		const bootstrapped = bootstrapLocalAdmin()
 		assert.ok(bootstrapped?.admin)
@@ -866,9 +866,9 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	const { session: adminSess } = createTestSession({ account: 'static-ui@example.com', admin: true })
 	const nonAdmin = db.sessions.create({ userId: adminSess.userId, admin: 0 })
 	const toolsRes = await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })
-	const adminSchema = toolsRes.data.result.tools.find(t => t.name === 'admin').inputSchema
+	const adminSchema = toolsRes.data.result.tools.find(t => t.name === 'control').inputSchema
 	assert.deepEqual(adminSchema.properties.type.enum, ['oauth', 'static'])
-	const startRes = JSON.parse((await mcp(adminSess.token, 'admin', {
+	const startRes = JSON.parse((await mcp(adminSess.token, 'control', {
 		action: 'connect_app',
 		provider: 'stripe',
 		name: 'Billing Prod',
@@ -975,7 +975,7 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 		headers: { 'content-type': 'application/json', origin: baseUrl() },
 		body: { code: setupCode, provider: 'stripe', baseUrl: 'https://api.stripe.com', credentials: 'sk_replay' }
 	})).status, 403)
-	const rotateStart = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: createdStripe.id })).content[0].text)
+	const rotateStart = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: createdStripe.id })).content[0].text)
 	assert.equal(rotateStart.actionRequired, 'browser_flow')
 	const rotateCode = new URL(rotateStart.connectUrl).searchParams.get('code')
 	const rotatePage = await req('GET', `/apps/connect?code=${encodeURIComponent(rotateCode)}`)
@@ -1008,7 +1008,7 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	assert.equal(rotatePreserve.data.appId, createdStripe.id)
 	assert.equal(db.apps.get(createdStripe.id).name, 'Billing Prod', 'Omitting name on rotation preserves existing app name')
 	assert.equal(db.apps.get(createdStripe.id).baseUrl, 'https://api.stripe.com', 'Omitting baseUrl on rotation preserves existing baseUrl')
-	const rotateClearStart = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: createdStripe.id })).content[0].text)
+	const rotateClearStart = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: createdStripe.id })).content[0].text)
 	const rotateClearCode = new URL(rotateClearStart.connectUrl).searchParams.get('code')
 	const rotateSubmit = await req('POST', '/apps/connect', {
 		headers: { 'content-type': 'application/json', origin: baseUrl() },
@@ -1030,7 +1030,7 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	assert.equal(updatedStripe.credentials.headers['x-api-key'], 'sk_rotated')
 	assert.equal(updatedStripe.credentials.headers.authorization, undefined)
 	assert.equal(updatedStripe.credentials.query.api_version, '2026-01-01')
-	const staticNoLinkStart = JSON.parse((await mcp(adminSess.token, 'admin', {
+	const staticNoLinkStart = JSON.parse((await mcp(adminSess.token, 'control', {
 		action: 'connect_app',
 		provider: 'stripe',
 		name: 'Unlinked Static',
@@ -1052,7 +1052,7 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	assert.equal(staticNoLinkRes.status, 200)
 	assert.equal(staticNoLinkRes.data.linked, false)
 	assert.equal(db.links.listBySessionId(adminSess.id).some(l => l.appId === staticNoLinkRes.data.appId), false, 'static browser connect respects link: false')
-	const staticOverrideStart = JSON.parse((await mcp(adminSess.token, 'admin', {
+	const staticOverrideStart = JSON.parse((await mcp(adminSess.token, 'control', {
 		action: 'connect_app',
 		provider: 'stripe',
 		name: 'Override Static',
@@ -1066,13 +1066,13 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	assert.equal(staticOverrideRes.status, 200)
 	assert.equal(staticOverrideRes.data.linked, true)
 	assert.ok(db.links.listBySessionId(adminSess.id).some(l => l.appId === staticOverrideRes.data.appId), 'static browser POST link: true overrides link: false setup')
-	const rotateUnlinkedStart = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', appId: staticNoLinkRes.data.appId })).content[0].text)
+	const rotateUnlinkedStart = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: staticNoLinkRes.data.appId })).content[0].text)
 	await req('POST', '/apps/connect', {
 		headers: { 'content-type': 'application/json', origin: baseUrl() },
 		body: { code: new URL(rotateUnlinkedStart.connectUrl).searchParams.get('code'), credentials: 'sk_static_unlinked_v2' }
 	})
 	assert.equal(db.links.listBySessionId(adminSess.id).some(l => l.appId === staticNoLinkRes.data.appId), false, 'rotating unlinked static app preserves unlinked state')
-	const listedApps = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'list_apps' })).content[0].text).apps
+	const listedApps = JSON.parse((await mcp(adminSess.token, 'control', { action: 'list_apps' })).content[0].text).apps
 	const listedStripe = listedApps.find(a => a.id === createdStripe.id)
 	assert.equal('account' in listedStripe, false, 'list_apps must omit account on static apps')
 	const blankStart = await req('POST', '/api/apps', { token: adminSess.token, body: { type: 'static' } })
@@ -1102,7 +1102,7 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	assert.equal(createdAnthropic.provider, 'anthropic')
 	assert.equal(createdAnthropic.credentials.headers['anthropic-version'], '2023-06-01')
 	await withEnv({ GITHUB_CLIENT_ID: 'gh-id', GITHUB_CLIENT_SECRET: 'gh-sec' }, async () => {
-		const ghStaticStart = JSON.parse((await mcp(adminSess.token, 'admin', { action: 'connect_app', provider: 'github', type: 'static', name: 'GitHub PAT' })).content[0].text)
+		const ghStaticStart = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', provider: 'github', type: 'static', name: 'GitHub PAT' })).content[0].text)
 		assert.equal(ghStaticStart.actionRequired, 'browser_flow')
 		const ghStaticCode = new URL(ghStaticStart.connectUrl).searchParams.get('code')
 		const ghInit = parseInit((await req('GET', `/apps/connect?code=${encodeURIComponent(ghStaticCode)}`)).text)
@@ -1231,7 +1231,7 @@ test('OAuth connect redirect and error responses emit safe [oauth] diagnostic lo
 	console.warn = (...args) => warns.push(args.join(' '))
 	try {
 		await withEnv({ GOOGLE_CLIENT_ID: 'cid-123', GOOGLE_CLIENT_SECRET: 'csec-456' }, async () => {
-			const connectInfo = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', appId: app.id })).content[0].text)
+			const connectInfo = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', appId: app.id })).content[0].text)
 			const setupCode = new URL(connectInfo.connectUrl).searchParams.get('code')
 			const consentRes = await fetch(`${baseUrl()}/providers/google/consent`, {
 				method: 'POST',
@@ -1410,8 +1410,8 @@ test('QuickBooks OAuth app connect stores realm baseUrl, uses Basic token auth/r
 			redirect: 'manual'
 		})
 		assert.equal(consentDeny.status, 400)
-		assert.equal((await mcp(session.token, 'admin', { action: 'link_login', provider: 'quickbooks' })).isError, true)
-		const connectRes = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'quickbooks', name: 'QB Prod' })).content[0].text)
+		assert.equal((await mcp(session.token, 'control', { action: 'link_login', provider: 'quickbooks' })).isError, true)
+		const connectRes = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'quickbooks', name: 'QB Prod' })).content[0].text)
 		const setupCode = new URL(connectRes.connectUrl).searchParams.get('code')
 		const connectPage = await req('GET', `/providers/quickbooks/connect?code=${encodeURIComponent(setupCode)}`)
 		assert.equal(connectPage.status, 200)
@@ -1497,7 +1497,7 @@ test('QuickBooks OAuth app connect stores realm baseUrl, uses Basic token auth/r
 			assert.equal(refreshed.headers.authorization, 'Bearer qb_tok_2')
 			const reloaded = db.apps.get(createdApp.id)
 			assert.equal(reloaded.credentials.refreshToken, 'qb_ref_2')
-			const reauthRes = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', appId: createdApp.id })).content[0].text)
+			const reauthRes = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', appId: createdApp.id })).content[0].text)
 			const reauthSetup = new URL(reauthRes.connectUrl).searchParams.get('code')
 			const wrongRealmConsent = await req('POST', '/providers/quickbooks/consent', {
 				headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
@@ -1534,13 +1534,13 @@ test('QuickBooks OAuth app connect stores realm baseUrl, uses Basic token auth/r
 			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=qb_re&state=${renameState}&realmId=9130350001`)).status, 200)
 			assert.equal(db.apps.get(createdApp.id).account, 'Simple Machines Inc (9130350001)')
 			assert.equal(db.apps.get(createdApp.id).baseUrl, 'https://quickbooks.api.intuit.com/v3/company/9130350001')
-			const disconnectRes = await mcp(session.token, 'admin', { action: 'disconnect_app', appId: createdApp.id })
+			const disconnectRes = await mcp(session.token, 'control', { action: 'disconnect_app', appId: createdApp.id })
 			assert.equal(disconnectRes.isError, undefined)
 			const revokeCall = recordedCalls.find(c => c.kind === 'revoke')
 			assert.equal(revokeCall.headers.authorization, expectedBasic)
 			assert.deepEqual(revokeCall.body, { token: 'qb_ref_1' })
 			await withEnv({ QUICKBOOKS_ENV: 'sandbox' }, async () => {
-				const sbConnect = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'quickbooks', name: 'QB Sandbox' })).content[0].text)
+				const sbConnect = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'quickbooks', name: 'QB Sandbox' })).content[0].text)
 				const sbSetup = new URL(sbConnect.connectUrl).searchParams.get('code')
 				const sbConsent = await req('POST', '/providers/quickbooks/consent', {
 					headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
@@ -1553,7 +1553,7 @@ test('QuickBooks OAuth app connect stores realm baseUrl, uses Basic token auth/r
 				const sbApp = db.apps.listByUserId(session.userId).find(a => a.provider === 'quickbooks' && a.name === 'QB Sandbox')
 				assert.equal(sbApp.account, "Craig's Design (9130350002)")
 				assert.equal(sbApp.baseUrl, 'https://sandbox-quickbooks.api.intuit.com/v3/company/9130350002')
-				const noNameConnect = JSON.parse((await mcp(session.token, 'admin', { action: 'connect_app', provider: 'quickbooks', name: 'QB Unnamed' })).content[0].text)
+				const noNameConnect = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'quickbooks', name: 'QB Unnamed' })).content[0].text)
 				const noNameSetup = new URL(noNameConnect.connectUrl).searchParams.get('code')
 				const errConsent = await req('POST', '/providers/quickbooks/consent', {
 					headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },

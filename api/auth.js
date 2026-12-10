@@ -28,6 +28,7 @@ function formatSession (s, currentSessionId) {
 	return {
 		id: s.id,
 		userId: s.userId,
+		...(s.parentId ? { parentId: s.parentId } : {}),
 		name: s.name,
 		admin: Boolean(s.admin),
 		expiresAt: s.expiresAt,
@@ -63,9 +64,11 @@ function whoami (token, opts = {}, appUrl) {
 }
 
 function listSessions (token, opts = {}) {
-	const session = common.requireAdmin(token, 'Access denied: session administration requires admin privileges')
+	const session = common.requireSession(token)
 	assertKeys(opts, [])
-	const rawSessions = db.sessions.listByUserId(session.userId)
+	const rawSessions = session.admin
+		? db.sessions.listByUserId(session.userId)
+		: [session, ...db.sessions.listByParentId(session.id)]
 	return { sessions: rawSessions.map(s => formatSession(s, session.id)) }
 }
 
@@ -74,7 +77,11 @@ function getSession (token, opts = {}) {
 	assertKeys(opts, ['sessionId'])
 	const sessionId = requireNonEmptyString(opts.sessionId, 'sessionId')
 	if (!session.admin && sessionId !== session.id) {
-		throw httpError(403, 'Access denied: session administration requires admin privileges')
+		const target = db.sessions.getActive(sessionId)
+		if (!target || target.userId !== session.userId || target.parentId !== session.id) {
+			throw httpError(403, 'Access denied: session administration requires admin privileges')
+		}
+		return { session: formatSession(target, session.id) }
 	}
 	const targetSession = common.requireTargetSession(session.userId, sessionId)
 	return { session: formatSession(targetSession, session.id) }
@@ -94,12 +101,18 @@ function parseSessionTtl (ttl) {
 }
 
 function createSession (token, opts = {}) {
-	const session = common.requireAdmin(token, 'Access denied: session administration requires admin privileges')
+	const session = common.requireSession(token)
 	assertKeys(opts, ['name', 'admin', 'linkAppIds', 'policy', 'ttl'])
 	const { name, admin, linkAppIds = [], policy = null, ttl = null } = opts
 	const cleanName = optionalString(name, 'name')
 	const isAdmin = requireBoolean(admin, 'admin', false)
-	const expiresAt = parseSessionTtl(ttl)
+	if (!session.admin && isAdmin) {
+		throw httpError(403, 'Access denied: creating an admin session requires admin privileges')
+	}
+	let expiresAt = parseSessionTtl(ttl)
+	if (!session.admin && session.expiresAt !== null) {
+		expiresAt = expiresAt === null ? session.expiresAt : Math.min(expiresAt, session.expiresAt)
+	}
 	if (!Array.isArray(linkAppIds)) {
 		throw httpError(400, 'linkAppIds must be an array')
 	}
@@ -107,28 +120,47 @@ function createSession (token, opts = {}) {
 	if (linkPolicy !== null && linkAppIds.length === 0) {
 		throw httpError(400, 'policy requires at least one appId in linkAppIds')
 	}
-	const appsToLink = []
-	for (const appId of linkAppIds) {
-		appsToLink.push(common.requireApp(session.userId, appId))
+	const linksToCreate = []
+	if (session.admin) {
+		for (const appId of linkAppIds) {
+			const app = common.requireApp(session.userId, appId)
+			linksToCreate.push({ appId: app.appId, shareId: app.shareId, ceilings: [] })
+		}
+	} else {
+		const callerLinks = db.links.listBySessionId(session.id)
+		for (const appId of linkAppIds) {
+			const parentLink = callerLinks.find(l => l.targetId === appId || l.appId === appId)
+			if (!parentLink) {
+				throw httpError(403, `Access denied: app ${appId} is not linked to this session`)
+			}
+			const ceilings = [
+				...parentLink.ceilings,
+				...(parentLink.policy ? [parentLink.policy] : [])
+			]
+			linksToCreate.push({ appId: parentLink.appId, shareId: parentLink.shareId, ceilings })
+		}
 	}
 	const newSession = db.sessions.create({
 		userId: session.userId,
+		parentId: session.id,
 		name: cleanName,
 		expiresAt,
 		admin: isAdmin ? 1 : 0
 	})
-	for (const app of appsToLink) {
+	for (const link of linksToCreate) {
 		db.links.create({
 			sessionId: newSession.id,
-			appId: app.appId,
-			shareId: app.shareId,
-			policy: linkPolicy
+			appId: link.appId,
+			shareId: link.shareId,
+			policy: linkPolicy,
+			ceilings: link.ceilings
 		})
 	}
 	return {
 		created: true,
 		session: {
 			id: newSession.id,
+			parentId: newSession.parentId,
 			name: newSession.name,
 			admin: Boolean(newSession.admin),
 			expiresAt: newSession.expiresAt,
@@ -194,7 +226,17 @@ function revokeSession (token, opts = {}) {
 	}
 	if (sessionId && sessionId !== session.id) {
 		if (!session.admin) {
-			throw httpError(403, 'Access denied: revoking other sessions requires admin privileges')
+			const target = db.sessions.getActive(sessionId)
+			if (!target || target.userId !== session.userId || target.parentId !== session.id) {
+				throw httpError(403, 'Access denied: revoking other sessions requires admin privileges')
+			}
+			db.sessions.remove(target.id)
+			return {
+				revoked: true,
+				sessionId: target.id,
+				isCurrent: false,
+				message: 'Session revoked.'
+			}
 		}
 		const targetSession = common.requireTargetSession(session.userId, sessionId)
 		db.sessions.remove(targetSession.id)
