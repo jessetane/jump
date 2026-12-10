@@ -132,9 +132,10 @@ function createSession (token, opts = {}) {
 	} else {
 		const callerLinks = db.links.listBySessionId(session.id)
 		for (const appId of linkAppIds) {
-			const parentLink = callerLinks.find(l => l.targetId === appId || l.appId === appId)
+			const cleanId = requireNonEmptyString(appId, 'appId')
+			const parentLink = callerLinks.find(l => l.targetId === cleanId)
 			if (!parentLink) {
-				throw httpError(403, `Access denied: app ${appId} is not linked to this session`)
+				throw httpError(403, `Access denied: app ${cleanId} is not linked to this session`)
 			}
 			const ceilings = [
 				...parentLink.ceilings,
