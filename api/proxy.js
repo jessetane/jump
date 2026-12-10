@@ -21,7 +21,7 @@ import {
 	stripLocationAuth,
 	toAuthEntries
 } from '../upstream.js'
-import { assertKeys, getRawBody, getUserAgent, httpError, isJsonMime, optionalString, parseMimeType, positiveNumberEnv, requireBoolean, requireNonEmptyString } from '../util.js'
+import { assertKeys, getRawBody, getUserAgent, hasCapability, httpError, isJsonMime, optionalString, parseMimeType, positiveNumberEnv, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
 	formatLinkedApps,
@@ -76,7 +76,7 @@ function resolveUpstreamContext (session, provider, rawApp, url, baseHeaders) {
 	const links = db.links.listBySessionId(session.id)
 	const providerLinks = links.filter(l => l.app?.provider === provider.id)
 	if (providerLinks.length === 0) {
-		const hint = session.admin
+		const hint = hasCapability(session, 'admin')
 			? 'Use connect_app or link_app to attach one.'
 			: 'Ask an admin to link one.'
 		throw httpError(403, `No ${provider.name} app linked to session. ${hint}`)
@@ -137,7 +137,7 @@ async function resolveUpstreamCredentials (session, provider, targetLink, upstre
 		}
 		const hint = targetLink.share
 			? `Ask the app owner (${targetLink.share.sharedBy || 'admin'}) to re-authenticate.`
-			: session.admin
+			: hasCapability(session, 'admin')
 				? `Use connect_app with appId "${upstreamApp.id}" to re-authenticate.`
 				: 'Ask an admin to re-authenticate.'
 		throw httpError(401, `Failed to refresh ${provider.name} access token: ${err.message}. ${hint}`)
@@ -390,11 +390,12 @@ function listLogs (token, opts = {}) {
 	assertKeys(opts, ['sessionId', 'appId', 'provider', 'allowed', 'limit'])
 	const { sessionId, appId, provider, allowed, limit } = opts
 	const cleanSessionId = optionalString(sessionId, 'sessionId')
-	if (!session.admin && cleanSessionId && cleanSessionId !== session.id) {
-		throw httpError(403, 'Access denied: log administration requires admin privileges')
+	const canAudit = hasCapability(session, 'audit')
+	if (!canAudit && cleanSessionId && cleanSessionId !== session.id) {
+		throw httpError(403, 'Access denied: requires audit capability')
 	}
 	const logs = db.logs.listByUserId(session.userId, {
-		sessionId: session.admin ? cleanSessionId : session.id,
+		sessionId: canAudit ? cleanSessionId : session.id,
 		appId: optionalString(appId, 'appId'),
 		provider: optionalString(provider, 'provider'),
 		allowed: requireBoolean(allowed, 'allowed'),

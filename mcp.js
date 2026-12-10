@@ -3,7 +3,7 @@ import * as api from './api/index.js'
 import * as db from './db/index.js'
 import { getProvider, listOauthProviders, parseProviderTool } from './providers/index.js'
 import { getBaseUrl } from './net.js'
-import { APP_NAME, APP_VERSION, assertKeys, getBody, httpError, isPlainObject, sendJson } from './util.js'
+import { APP_NAME, APP_VERSION, CAPABILITIES, assertKeys, getBody, hasCapability, httpError, isPlainObject, sendJson } from './util.js'
 
 export {
 	executeTool,
@@ -22,33 +22,25 @@ function formatProviderServices (provider) {
 	return `${provider.id}: ${items.join(', ')}`
 }
 
-const SESSION_ACTIONS = [
-	'whoami',
-	'list_sessions',
-	'get_session',
-	'create_session',
-	'revoke_session'
-]
-
-const ADMIN_ACTIONS = [
-	'whoami',
-	'list_sessions',
-	'get_session',
-	'create_session',
-	'update_session',
-	'revoke_session',
-	'list_apps',
-	'connect_app',
-	'disconnect_app',
-	'update_app',
-	'share_app',
-	'unshare_app',
-	'link_app',
-	'unlink_app',
-	'link_login',
-	'unlink_login',
-	'list_logs'
-]
+const CONTROL_ACTIONS = Object.assign(Object.create(null), {
+	whoami: { cap: null, handle: api.auth.whoami, props: [] },
+	list_sessions: { cap: null, handle: api.auth.listSessions, props: [] },
+	get_session: { cap: null, handle: api.auth.getSession, props: ['sessionId'] },
+	create_session: { cap: null, handle: api.auth.createSession, props: ['name', 'linkAppIds', 'policy', 'ttl', 'capabilities'] },
+	revoke_session: { cap: null, handle: api.auth.revokeSession, props: ['sessionId'] },
+	list_apps: { cap: 'audit', handle: api.apps.list, props: [] },
+	list_logs: { cap: 'audit', handle: api.proxy.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
+	update_session: { cap: 'admin', handle: api.auth.updateSession, props: ['sessionId', 'name', 'capabilities', 'rotateToken'] },
+	connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'link'] },
+	disconnect_app: { cap: 'admin', handle: api.apps.disconnect, props: ['appId', 'revoke'] },
+	update_app: { cap: 'admin', handle: api.apps.update, props: ['appId', 'name', 'baseUrl', 'credentials', 'policy'] },
+	share_app: { cap: 'admin', handle: api.apps.share, props: ['appId', 'account', 'provider', 'policy'] },
+	unshare_app: { cap: 'admin', handle: api.apps.unshare, props: ['appId', 'account', 'provider'] },
+	link_app: { cap: 'admin', handle: api.apps.link, props: ['sessionId', 'appId', 'policy'] },
+	unlink_app: { cap: 'admin', handle: api.apps.unlink, props: ['sessionId', 'appId'] },
+	link_login: { cap: 'admin', handle: api.auth.linkLogin, props: ['provider', 'merge'] },
+	unlink_login: { cap: 'admin', handle: api.auth.unlinkLogin, props: ['loginId', 'provider', 'account'] }
+})
 
 const POLICY_SCHEMA = {
 	type: ['array', 'null'],
@@ -96,78 +88,86 @@ const POLICY_SCHEMA = {
 	}
 }
 
-function buildControlTool (admin = false) {
-	const baseProperties = {
-		action: {
-			type: 'string',
-			enum: admin ? ADMIN_ACTIONS : SESSION_ACTIONS,
-			description: admin ? 'Control action to perform.' : 'Session control action to perform.'
-		},
+function buildControlTool (session) {
+	const isAdmin = hasCapability(session, 'admin')
+	const canAudit = hasCapability(session, 'audit')
+	const allowedActions = []
+	const propNames = new Set()
+	for (const [name, spec] of Object.entries(CONTROL_ACTIONS)) {
+		if (spec.cap && !hasCapability(session, spec.cap)) continue
+		allowedActions.push(name)
+		for (const p of spec.props) propNames.add(p)
+	}
+	if (isAdmin) propNames.add('allOthers')
+	if (!session?.capabilities?.length) propNames.delete('capabilities')
+	const providerGuides = isAdmin
+		? listOauthProviders('app').filter(p => p.services).map(formatProviderServices).filter(Boolean)
+		: []
+	const servicesDesc = 'Optional list of OAuth service permissions to pre-check on connect_app (e.g. ["<service1>", "<service2>:read", "<service2>:write"]). Bare "<service>" selects "read" (or the sole mode for single-mode services); specify "<service>:<mode>" for each desired mode.'
+		+ (providerGuides.length > 0 ? ` Unqualified names support read & write unless noted — ${providerGuides.join('; ')}.` : '')
+	const allProps = {
 		sessionId: { type: 'string', description: 'Target session token ID.' },
+		appId: { type: 'string', description: isAdmin ? 'Target upstream app token ID (for connect_app to re-authenticate OAuth or rotate static credentials via browser, plus update_app, disconnect_app, share_app, unshare_app, link_app, unlink_app, list_logs).' : 'Target upstream app token ID (for list_logs).' },
 		linkAppIds: {
 			type: 'array',
 			items: { type: 'string' },
-			description: admin
+			description: isAdmin
 				? 'Optional list of upstream or shared app IDs to link immediately when action is create_session.'
 				: 'List of linked app IDs from this session to expose to the child session when action is create_session.'
 		},
-		name: { type: 'string', description: admin ? 'Human-readable label for a session or upstream app.' : 'Human-readable label for a child session.' },
-		policy: POLICY_SCHEMA,
-		ttl: { type: ['number', 'null'], description: 'Optional session lifetime in seconds for create_session (omit or null for no expiry; use a short lifespan for one-off scripts to skip manual revocation).' }
-	}
-	if (!admin) {
-		return {
-			name: 'control',
-			description: 'Inspect this session and mint or revoke narrower child sessions (e.g. short-lived tokens for code mode). Child sessions can only access a subset of your linked apps and inherit your policy restrictions.',
-			inputSchema: {
-				type: 'object',
-				properties: baseProperties
+		loginId: { type: 'string', description: 'Target login key ID (optional for unlink_login).' },
+		name: { type: 'string', description: isAdmin ? 'Human-readable label for a session or upstream app.' : 'Human-readable label for a child session.' },
+		account: { type: 'string', description: 'Login key account or recipient user account identifier (e.g. email, username, or "provider:account").' },
+		baseUrl: { type: 'string', description: 'Optional upstream base URL for custom or static-credential apps in connect_app and update_app (e.g. "https://api.stripe.com").' },
+		credentials: {
+			type: ['string', 'object'],
+			description: 'Upstream static credentials for connect_app and update_app (omit on connect_app to return a browser URL so the user can submit keys without exposing them to the model): pass a string shorthand "<token>" for Bearer auth, or a structured object { bearer?, basic?, headers?, query? } where bearer is "<token>", basic is "user:pass", headers is { [name]: value } (e.g. { "x-api-key": "sk-ant-..." }), and query is { [name]: value }.',
+			properties: {
+				bearer: { type: 'string', description: 'Bearer token sent as Authorization: Bearer <token>.' },
+				basic: { type: 'string', description: 'HTTP Basic credentials in "user:pass" format.' },
+				headers: { type: 'object', description: 'Exact HTTP headers to attach on upstream requests (e.g. { "x-api-key": "sk-ant-...", "anthropic-version": "2023-06-01" }).' },
+				query: { type: 'object', description: 'URL query parameters to attach on upstream requests (e.g. { ApiKey: "..." }).' }
 			}
+		},
+		provider: { type: 'string', description: isAdmin ? 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_api), sign-in OAuth provider (for share_app, unshare_app, link_login, unlink_login), or log filter (for list_logs).' : 'Upstream provider namespace filter for list_logs (e.g. "google", "stripe").' },
+		type: { type: 'string', enum: ['oauth', 'static'], description: 'Optional auth type for connect_app. Defaults to "oauth" for built-in OAuth providers (when credentials are omitted) and "static" otherwise; set "static" to connect a static key or launch the browser credential form for an OAuth or unspecified provider.' },
+		services: { type: 'array', items: { type: 'string' }, description: servicesDesc },
+		policy: POLICY_SCHEMA,
+		capabilities: {
+			type: ['array', 'null'],
+			items: { type: 'string', enum: CAPABILITIES.filter(c => hasCapability(session, c)) },
+			description: 'Optional session capabilities for create_session / update_session (e.g. ["audit"] for read-only logs/apps/sessions, ["admin"] for full control; omit or [] for default worker).'
+		},
+		ttl: { type: ['number', 'null'], description: 'Optional session lifetime in seconds for create_session (omit or null for no expiry; use a short lifespan for one-off scripts to skip manual revocation).' },
+		rotateToken: { type: 'boolean', description: 'When action is update_session, set to true to rotate and regenerate the session bearer token.' },
+		merge: { type: 'boolean', description: 'When action is link_login, set to true to merge an existing account into the current user if that login is already registered.' },
+		revoke: { type: 'boolean', description: 'When action is disconnect_app, set to false to remove locally without upstream revocation (defaults to true).' },
+		link: { type: 'boolean', description: 'When action is connect_app for a new app, link the connected app to the calling session (defaults to true; pre-populates the browser checkbox when using a browser flow).' },
+		allOthers: { type: 'boolean', description: 'When action is revoke_session, set to true to revoke all other sessions.' },
+		allowed: { type: 'boolean', description: 'When action is list_logs, filter logs by whether the request was allowed by policy.' },
+		limit: { type: 'number', description: 'When action is list_logs, maximum number of log entries to return (defaults to 100, max 1000).' }
+	}
+	const properties = {
+		action: {
+			type: 'string',
+			enum: allowedActions,
+			description: isAdmin ? 'Control action to perform.' : 'Session control action to perform.'
 		}
 	}
-	const providerGuides = listOauthProviders('app')
-		.filter(p => p.services)
-		.map(formatProviderServices)
-		.filter(Boolean)
-	const servicesDesc = 'Optional list of OAuth service permissions to pre-check on connect_app (e.g. ["<service1>", "<service2>:read", "<service2>:write"]). Bare "<service>" selects "read" (or the sole mode for single-mode services); specify "<service>:<mode>" for each desired mode.'
-		+ (providerGuides.length > 0 ? ` Unqualified names support read & write unless noted — ${providerGuides.join('; ')}.` : '')
+	for (const name of propNames) {
+		properties[name] = allProps[name]
+	}
+	const description = isAdmin
+		? 'Administer MCP sessions, connected upstream apps, cross-user app shares, routing policies, login keys, and usage logs. Note: link_app and share_app upsert in place—re-calling them replaces the existing policy.'
+		: canAudit
+			? 'Inspect sessions, connected apps, and usage logs, and mint or revoke narrower child sessions (e.g. short-lived tokens for code mode). Child sessions can only access a subset of your linked apps and inherit your policy restrictions.'
+			: 'Inspect this session and mint or revoke narrower child sessions (e.g. short-lived tokens for code mode). Child sessions can only access a subset of your linked apps and inherit your policy restrictions.'
 	return {
 		name: 'control',
-		description: 'Administer MCP sessions, connected upstream apps, cross-user app shares, routing policies, login keys, and usage logs. Note: link_app and share_app upsert in place—re-calling them replaces the existing policy.',
+		description,
 		inputSchema: {
 			type: 'object',
-			properties: {
-				...baseProperties,
-				appId: { type: 'string', description: 'Target upstream app token ID (for connect_app to re-authenticate OAuth or rotate static credentials via browser, plus update_app, disconnect_app, share_app, unshare_app, link_app, unlink_app, list_logs).' },
-				loginId: { type: 'string', description: 'Target login key ID (optional for unlink_login).' },
-				account: { type: 'string', description: 'Login key account or recipient user account identifier (e.g. email, username, or "provider:account").' },
-				baseUrl: { type: 'string', description: 'Optional upstream base URL for custom or static-credential apps in connect_app and update_app (e.g. "https://api.stripe.com").' },
-				credentials: {
-					type: ['string', 'object'],
-					description: 'Upstream static credentials for connect_app and update_app (omit on connect_app to return a browser URL so the user can submit keys without exposing them to the model): pass a string shorthand "<token>" for Bearer auth, or a structured object { bearer?, basic?, headers?, query? } where bearer is "<token>", basic is "user:pass", headers is { [name]: value } (e.g. { "x-api-key": "sk-ant-..." }), and query is { [name]: value }.',
-					properties: {
-						bearer: { type: 'string', description: 'Bearer token sent as Authorization: Bearer <token>.' },
-						basic: { type: 'string', description: 'HTTP Basic credentials in "user:pass" format.' },
-						headers: { type: 'object', description: 'Exact HTTP headers to attach on upstream requests (e.g. { "x-api-key": "sk-ant-...", "anthropic-version": "2023-06-01" }).' },
-						query: { type: 'object', description: 'URL query parameters to attach on upstream requests (e.g. { ApiKey: "..." }).' }
-					}
-				},
-				provider: { type: 'string', description: 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_api), sign-in OAuth provider (for share_app, unshare_app, link_login, unlink_login), or log filter (for list_logs).' },
-				type: { type: 'string', enum: ['oauth', 'static'], description: 'Optional auth type for connect_app. Defaults to "oauth" for built-in OAuth providers (when credentials are omitted) and "static" otherwise; set "static" to connect a static key or launch the browser credential form for an OAuth or unspecified provider.' },
-				services: {
-					type: 'array',
-					items: { type: 'string' },
-					description: servicesDesc
-				},
-				admin: { type: 'boolean', description: 'Grant or revoke admin permissions on a session (used for create_session and update_session).' },
-				rotateToken: { type: 'boolean', description: 'When action is update_session, set to true to rotate and regenerate the session bearer token.' },
-				merge: { type: 'boolean', description: 'When action is link_login, set to true to merge an existing account into the current user if that login is already registered.' },
-				revoke: { type: 'boolean', description: 'When action is disconnect_app, set to false to remove locally without upstream revocation (defaults to true).' },
-				link: { type: 'boolean', description: 'When action is connect_app for a new app, link the connected app to the calling session (defaults to true; pre-populates the browser checkbox when using a browser flow).' },
-				allOthers: { type: 'boolean', description: 'When action is revoke_session, set to true to revoke all other sessions.' },
-				allowed: { type: 'boolean', description: 'When action is list_logs, filter logs by whether the request was allowed by policy.' },
-				limit: { type: 'number', description: 'When action is list_logs, maximum number of log entries to return (defaults to 100, max 1000).' }
-			}
+			properties
 		}
 	}
 }
@@ -213,26 +213,6 @@ function buildProviderTool (providerName, providerLinks = [], { base = '' } = {}
 		}
 	}
 }
-
-const controlActions = Object.assign(Object.create(null), {
-	whoami: api.auth.whoami,
-	list_sessions: api.auth.listSessions,
-	get_session: api.auth.getSession,
-	create_session: api.auth.createSession,
-	update_session: api.auth.updateSession,
-	revoke_session: api.auth.revokeSession,
-	list_apps: api.apps.list,
-	connect_app: api.apps.connect,
-	disconnect_app: api.apps.disconnect,
-	update_app: api.apps.update,
-	share_app: api.apps.share,
-	unshare_app: api.apps.unshare,
-	link_app: api.apps.link,
-	unlink_app: api.apps.unlink,
-	link_login: api.auth.linkLogin,
-	unlink_login: api.auth.unlinkLogin,
-	list_logs: api.proxy.listLogs
-})
 
 function formatContent (result) {
 	if (result?.binary) {
@@ -283,11 +263,11 @@ async function executeTool (name, args = {}, auth, appUrl) {
 		if (name === 'control') {
 			const { action: rawAction, ...actionArgs } = args
 			const action = rawAction || 'whoami'
-			const handle = controlActions[action]
-			if (!handle) {
+			const spec = CONTROL_ACTIONS[action]
+			if (!spec) {
 				throw httpError(400, `Unknown action: ${action}`)
 			}
-			const result = await handle(auth, actionArgs, appUrl)
+			const result = await spec.handle(auth, actionArgs, appUrl)
 			return { content: formatContent(result) }
 		}
 		const provider = parseProviderTool(name)
@@ -304,7 +284,7 @@ async function executeTool (name, args = {}, auth, appUrl) {
 
 function getAvailableTools (session, base) {
 	const links = db.links.listBySessionId(session.id)
-	const list = [buildControlTool(Boolean(session.admin))]
+	const list = [buildControlTool(session)]
 	const grouped = new Map()
 	for (const link of links) {
 		const p = link.app?.provider
@@ -323,8 +303,10 @@ function buildServerInstructions (session, base) {
 	const lines = [
 		`Proxies upstream APIs with server-held credentials and session policies. Use <provider>_api for small standalone calls (or when code execution is not available); for multi-step workflows, cross-app syncs, bulk queries, loops, or binary/multipart payloads, prefer ephemeral scripts (code mode) making HTTP calls directly against ${base}/api/<provider>/<url> with Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider) to maximize speed and minimize turns and token usage.`
 	]
-	if (session.admin) {
-		lines.push('Use control for sessions, apps, shares, policies, and logs; for script tokens, mint an admin: false session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
+	if (hasCapability(session, 'admin')) {
+		lines.push('Use control for sessions, apps, shares, policies, and logs; for script tokens, mint a child session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
+	} else if (hasCapability(session, 'audit')) {
+		lines.push('Use control to inspect sessions, apps, and logs, or mint a short-lived child session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300) for script tokens.')
 	} else {
 		lines.push('For script tokens, mint a short-lived child session via control create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
 	}

@@ -29,7 +29,7 @@ const CREATE_SESSIONS_SQL = `
 		token_hash TEXT UNIQUE NOT NULL,
 		refresh_hash TEXT,
 		expires_at INTEGER,
-		admin INTEGER NOT NULL DEFAULT 0,
+		capabilities TEXT NOT NULL DEFAULT '[]',
 		ip TEXT,
 		ua TEXT,
 		created TEXT NOT NULL,
@@ -75,7 +75,7 @@ function format (row) {
 		token: null,
 		hasRefresh: Boolean(row.refresh_hash),
 		expiresAt: row.expires_at ?? null,
-		admin: Boolean(row.admin),
+		capabilities: row.capabilities ? JSON.parse(row.capabilities) : [],
 		ip: row.ip || null,
 		ua: row.ua || null,
 		created: row.created,
@@ -90,6 +90,12 @@ function init () {
 	if (!cols.includes('parent_id')) {
 		sqlite.exec('ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id) ON DELETE SET NULL')
 	}
+	if (!cols.includes('capabilities')) {
+		sqlite.exec("ALTER TABLE sessions ADD COLUMN capabilities TEXT NOT NULL DEFAULT '[]'")
+		if (cols.includes('admin')) {
+			sqlite.exec(`UPDATE sessions SET capabilities = '["admin"]' WHERE admin = 1`)
+		}
+	}
 	sqlite.exec('CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)')
 }
 
@@ -101,18 +107,19 @@ function create (opts = {}) {
 		name = null,
 		refreshToken = null,
 		expiresAt = null,
-		admin = 0,
+		capabilities = [],
 		ip = null,
 		ua = null
 	} = opts
 	const rawToken = opts.token || randomUUID()
 	const tokenHash = hashSecret(rawToken)
 	const refreshHash = refreshToken ? hashSecret(refreshToken) : null
+	const capsJson = JSON.stringify(capabilities)
 	const now = new Date().toISOString()
 	sqlite.prepare(`
-		INSERT INTO sessions (id, user_id, parent_id, name, token_hash, refresh_hash, expires_at, admin, ip, ua, created, updated)
+		INSERT INTO sessions (id, user_id, parent_id, name, token_hash, refresh_hash, expires_at, capabilities, ip, ua, created, updated)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`).run(id, userId, parentId, name, tokenHash, refreshHash, expiresAt, admin ? 1 : 0, ip, ua, now, now)
+	`).run(id, userId, parentId, name, tokenHash, refreshHash, expiresAt, capsJson, ip, ua, now, now)
 	const created = get(id)
 	if (!created) return null
 	return {
@@ -147,7 +154,7 @@ function hasActiveAdmin () {
 	const row = sqlite.prepare(`
 		SELECT 1
 		FROM sessions
-		WHERE sessions.admin = 1
+		WHERE EXISTS (SELECT 1 FROM json_each(sessions.capabilities) WHERE value = 'admin')
 			AND ${LIVE_SESSION_SQL}
 		LIMIT 1
 	`).get(now, dormantCutoff(now))
@@ -261,7 +268,7 @@ function listByParentId (parentId) {
 	return rows.map(format)
 }
 
-function update (id, { name, admin, rotateToken = false } = {}) {
+function update (id, { name, capabilities, rotateToken = false } = {}) {
 	if (!id) return null
 	const nowMs = Date.now()
 	const now = new Date(nowMs).toISOString()
@@ -272,9 +279,9 @@ function update (id, { name, admin, rotateToken = false } = {}) {
 		sets.push('name = ?')
 		params.push(name ? String(name).trim() : null)
 	}
-	if (admin !== undefined) {
-		sets.push('admin = ?')
-		params.push(admin ? 1 : 0)
+	if (capabilities !== undefined) {
+		sets.push('capabilities = ?')
+		params.push(JSON.stringify(capabilities))
 	}
 	if (rotateToken) {
 		rotatedToken = randomUUID()

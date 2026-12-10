@@ -114,7 +114,7 @@ test('PKCE authorize validation, CSRF Origin guard, single-use setup codes, and 
 	assert.equal(crossOrigin.status, 403)
 	const { session: adminSess } = createTestSession({ account: 'oauth-setup@example.com', admin: true })
 	const { session: workerSess, app: nonSelf } = createTestSession({ account: 'oauth-worker@example.com', admin: false })
-	const expAdmin = db.sessions.create({ userId: adminSess.userId, admin: 1, expiresAt: Date.now() - 5000 })
+	const expAdmin = db.sessions.create({ userId: adminSess.userId, capabilities: ['admin'], expiresAt: Date.now() - 5000 })
 	for (const badState of [
 		'',
 		db.states.createState({ mode: 'setup_connect', sessionId: nonSelf.id, provider: 'google' }),
@@ -317,7 +317,7 @@ test('two-step /oauth/verify flow, local token fallback gating, and bootstrapLoc
 	assert.equal((await req('GET', `/oauth/verify?code=${missingSessVerify}`)).status, 400)
 	const crossUserSessVerify = db.states.createState({ mode: 'verify', userId: user.id, sessionId: otherSess.id })
 	assert.equal((await req('GET', `/oauth/verify?code=${crossUserSessVerify}`)).status, 400)
-	const existingSessVerify = db.states.createState({ mode: 'verify', userId: user.id, sessionId: session.id, admin: 1, newAppIds: [newApp.id], name: 'Linked Session' })
+	const existingSessVerify = db.states.createState({ mode: 'verify', userId: user.id, sessionId: session.id, capabilities: ['admin'], newAppIds: [newApp.id], name: 'Linked Session' })
 	const getExistingVerify = await req('GET', `/oauth/verify?code=${existingSessVerify}`)
 	assert.equal(getExistingVerify.status, 200)
 	assert.ok(getExistingVerify.text.includes('Test Google App · calendar (read), gmail (write)'), 'Verify page renders app scope summary')
@@ -412,22 +412,22 @@ test('two-step /oauth/verify flow, local token fallback gating, and bootstrapLoc
 	await withEnv({ GOOGLE_CLIENT_ID: undefined, GITHUB_CLIENT_ID: undefined }, async () => {
 		assert.deepEqual(providers.listOauthProviders('auth'), [])
 		const localUser = db.users.create()
-		const localAdmin = db.sessions.create({ userId: localUser.id, admin: 1 })
-		const localWorker = db.sessions.create({ userId: localUser.id, admin: 0 })
+		const localAdmin = db.sessions.create({ userId: localUser.id, capabilities: ['admin'] })
+		const localWorker = db.sessions.create({ userId: localUser.id, capabilities: [] })
 		assert.equal((await req('POST', '/oauth/authorize/consent', {
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
 			body: new URLSearchParams({ token: localWorker.token }).toString()
 		})).status, 403, 'Non-admin token rejected for local sign-in')
 		const okLocal = await req('POST', '/oauth/authorize/consent', {
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({ token: localAdmin.token, session_name: 'Local Sess', admin: '1' }).toString()
+			body: new URLSearchParams({ token: localAdmin.token, session_name: 'Local Sess', capabilities: 'admin' }).toString()
 		})
 		assert.equal(okLocal.status, 200)
 		assert.match(okLocal.text, /user:\s*localhost/)
 		db.sqlite.exec('DELETE FROM sessions')
-		db.sessions.create({ userId: localUser.id, admin: 0 })
+		db.sessions.create({ userId: localUser.id, capabilities: [] })
 		const bootstrapped = bootstrapLocalAdmin()
-		assert.ok(bootstrapped?.admin)
+		assert.deepEqual(bootstrapped?.capabilities, ['admin'])
 		assert.equal(bootstrapLocalAdmin(), null)
 	})
 })
@@ -698,13 +698,13 @@ test('getActiveSession allows in-flight setup/verify for refreshable OAuth sessi
 	const { user, app } = createTestSession({ account: 'midflow@example.com', admin: true })
 	const refreshableSess = db.sessions.create({
 		userId: user.id,
-		admin: 1,
+		capabilities: ['admin'],
 		expiresAt: Date.now() - 1000,
 		refreshToken: 'rt_midflow'
 	})
 	const hardExpiredSess = db.sessions.create({
 		userId: user.id,
-		admin: 1,
+		capabilities: ['admin'],
 		expiresAt: Date.now() - 1000
 	})
 	assert.equal(db.sessions.resolve(refreshableSess.token), null)
@@ -857,14 +857,14 @@ test('OAUTH_PROVIDERS separates auth and app roles across authorize, link_login,
 		assert.equal((await mcp(adminSess.token, 'control', { action: 'link_login' })).isError, true)
 		db.sqlite.exec('DELETE FROM sessions')
 		const bootstrapped = bootstrapLocalAdmin()
-		assert.ok(bootstrapped?.admin)
+		assert.deepEqual(bootstrapped?.capabilities, ['admin'])
 	})
 })
 
 test('static app browser connect flow supports pre-filled metadata, custom providers, OAuth-provider static tokens, JSON credentials, and credential rotation without exposing keys to agents', async () => {
 	const parseInit = html => JSON.parse(html.match(/const initData = (\{[^\n]+\})/)[1])
 	const { session: adminSess } = createTestSession({ account: 'static-ui@example.com', admin: true })
-	const nonAdmin = db.sessions.create({ userId: adminSess.userId, admin: 0 })
+	const nonAdmin = db.sessions.create({ userId: adminSess.userId, capabilities: [] })
 	const toolsRes = await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })
 	const adminSchema = toolsRes.data.result.tools.find(t => t.name === 'control').inputSchema
 	assert.deepEqual(adminSchema.properties.type.enum, ['oauth', 'static'])
@@ -1214,7 +1214,7 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 })
 
 test('OAuth connect redirect and error responses emit safe [oauth] diagnostic logs without secrets', async () => {
-	const { session } = createTestSession({ account: 'log-owner@example.com', admin: 1 })
+	const { session } = createTestSession({ account: 'log-owner@example.com', capabilities: ['admin'] })
 	const app = db.apps.create({
 		userId: session.userId,
 		provider: 'google',
@@ -1293,7 +1293,7 @@ test('OAuth connect redirect and error responses emit safe [oauth] diagnostic lo
 })
 
 test('connect page serves /oauth-scopes.js and emits generic non-secret authUrlWarning matching buildAuthUrl length', async () => {
-	const { session } = createTestSession({ account: 'warn-owner@example.com', admin: 1 })
+	const { session } = createTestSession({ account: 'warn-owner@example.com', capabilities: ['admin'] })
 	const app = db.apps.create({
 		userId: session.userId,
 		provider: 'google',
@@ -1339,7 +1339,7 @@ test('connect page serves /oauth-scopes.js and emits generic non-secret authUrlW
 })
 
 test('findSubsumedTokens derives forced subsumed modes generically for Google, GitHub, and reauth connect pages', async () => {
-	const { session } = createTestSession({ account: 'subsumed-owner@example.com', admin: 1 })
+	const { session } = createTestSession({ account: 'subsumed-owner@example.com', capabilities: ['admin'] })
 	const app = db.apps.create({
 		userId: session.userId,
 		provider: 'google',

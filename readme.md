@@ -122,12 +122,12 @@ export JUMP_TOKEN="<token>"
 ### MCP
 
 * `<provider>_api({ url, method?, body?, headers?, app? })` - Proxies an HTTP request to a linked upstream app.
-* `control({ action, ... })` - Manages sessions, apps, shares, links, logins and usage logs. Non-admin sessions receive a scoped subset (`whoami`, `list_sessions`, `get_session`, `create_session`, `revoke_session`) to inspect themselves and mint or revoke strictly narrower child sessions for code mode:
+* `control({ action, ... })` - Manages sessions, apps, shares, links, logins and usage logs. Actions are filtered by session capabilities (`[]` default worker for self/child session management and code mode, `["audit"]` for read-only visibility into sessions, apps and logs, `["admin"]` for full control):
 	* `whoami` - Current user, linked logins, session info and linked apps.
-	* `list_sessions` - List active sessions.
+	* `list_sessions` - List active sessions (all sessions with `audit`/`admin`, or own + child sessions otherwise).
 	* `get_session` - Get a session and its linked apps and policies.
-	* `create_session` - Mint a new bearer session (with optional `admin`, `ttl` in seconds, linked apps, and `policy`).
-	* `update_session` - Rename a session, toggle `admin`, or rotate its token.
+	* `create_session` - Mint a new bearer session (with optional `capabilities`, `ttl` in seconds, linked apps, and `policy`).
+	* `update_session` - Rename a session, update `capabilities`, or rotate its token.
 	* `revoke_session` - Revoke the current session, a specific session, or `allOthers`.
 	* `list_apps` - List connected and shared apps.
 	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy and `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`).

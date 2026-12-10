@@ -191,7 +191,7 @@ function bootstrapLocalAdmin () {
 	const session = db.sessions.create({
 		userId: user.id,
 		name: 'Local Admin',
-		admin: 1
+		capabilities: ['admin']
 	})
 	return session
 }

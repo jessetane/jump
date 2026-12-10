@@ -602,7 +602,7 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 			assert.equal(lastUploadContentLength, null, 'Uninspected HTTP upload preserves chunked streaming without Content-Length')
 			const httpUp = await req('POST', '/api/comp/upload-stream', { token: session.token, headers: { 'content-type': 'application/octet-stream' }, body: Buffer.alloc(1536 * 1024, 0x42) })
 			assert.equal(httpUp.data.bytes, 1536 * 1024)
-			const inspectedSess = db.sessions.create({ userId: user.id, admin: 0 })
+			const inspectedSess = db.sessions.create({ userId: user.id, capabilities: [] })
 			db.links.create({ sessionId: inspectedSess.id, appId: app.id, policy: [{ action: 'deny', methods: ['POST'], body: '*secret*' }, { action: 'allow', methods: ['POST'], path: '/upload-stream' }] })
 			const gzDenied = await req('POST', '/api/comp/upload-stream', {
 				token: inspectedSess.token,
@@ -631,7 +631,7 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 				headers: { 'content-type': 'application/octet-stream' },
 				body: Buffer.alloc(1024 * 1024 + 1, 0x61)
 			})).status, 413, 'Inspected HTTP request body enforces 1 MB getRawBody limit')
-			const jsonPolicySess = db.sessions.create({ userId: user.id, admin: 0 })
+			const jsonPolicySess = db.sessions.create({ userId: user.id, capabilities: [] })
 			db.links.create({
 				sessionId: jsonPolicySess.id,
 				appId: app.id,
@@ -668,7 +668,7 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 				chunks: ['{"role":', '"admin"}']
 			})
 			assert.equal(chunkedDeny.status, 403, 'Chunked upload still enforces JSON body policy')
-			const formPolicySess = db.sessions.create({ userId: user.id, admin: 0 })
+			const formPolicySess = db.sessions.create({ userId: user.id, capabilities: [] })
 			db.links.create({
 				sessionId: formPolicySess.id,
 				appId: app.id,
@@ -688,7 +688,7 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 				body: 'tag=evil'
 			})).status, 403)
 			assert.equal(uploadHits, hitsBefore + 4, 'Only allowed inspected requests reach upstream')
-			const uninspectedSess = db.sessions.create({ userId: user.id, admin: 0 })
+			const uninspectedSess = db.sessions.create({ userId: user.id, capabilities: [] })
 			db.links.create({ sessionId: uninspectedSess.id, appId: app.id, policy: [{ action: 'allow', methods: ['POST'], path: '/upload-stream' }] })
 			assert.equal((await req('POST', '/api/comp/upload-stream', {
 				token: uninspectedSess.token,
@@ -768,7 +768,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		})
 		assert.equal(captured.at(-1).headers.authorization, `Basic ${Buffer.from('api:key-mg').toString('base64')}`)
 		assert.equal(captured.at(-1).body, 'from=a%40b.com&tag=x&tag=y&vars=%7B%22plan%22%3A%22pro%22%7D')
-		const scopedCt = db.sessions.create({ userId: user.id, admin: 0 })
+		const scopedCt = db.sessions.create({ userId: user.id, capabilities: [] })
 		db.links.create({ sessionId: scopedCt.id, appId: basicApp.id, policy: [{ action: 'deny', methods: ['POST'], body: { tag: 'evil' }, bodyType: 'form' }, { action: 'allow', methods: ['POST'], path: '/v3/messages' }] })
 		const ctDiffBlocked = await mcp(scopedCt.token, 'mailgun_api', {
 			url: '/v3/messages',
@@ -867,7 +867,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 			assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
 			assert.equal(captured.at(-1).headers['user-agent'], 'custom-agent/2.0')
 		})
-		const mixedSess = db.sessions.create({ userId: session.userId, admin: 0 })
+		const mixedSess = db.sessions.create({ userId: session.userId, capabilities: [] })
 		const ghPersonal = db.apps.create({ userId: session.userId, provider: 'github', type: 'oauth', name: 'Personal', account: 'octo', credentials: { accessToken: 'gho_personal' } })
 		const ghEnterprise = db.apps.create({ userId: session.userId, provider: 'github', type: 'static', name: 'GHE', baseUrl: upstreamUrl, credentials: { headers: { authorization: 'Bearer ghp_enterprise' } } })
 		db.links.create({ sessionId: mixedSess.id, appId: ghPersonal.id })
@@ -877,7 +877,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer ghp_enterprise')
 		assert.equal((await mcp(mixedSess.token, 'github_api', { url: 'https://api.github.com/user', app: ghEnterprise.id })).isError, true, 'Static GitHub app must stay pinned to its own baseUrl')
 		assert.equal((await mcp(mixedSess.token, 'github_api', { url: `${upstreamUrl}/user`, app: ghPersonal.id })).isError, true, 'OAuth GitHub app must stay pinned to https://api.github.com')
-		const gMixedSess = db.sessions.create({ userId: session.userId, admin: 0 })
+		const gMixedSess = db.sessions.create({ userId: session.userId, capabilities: [] })
 		const gOauth = db.apps.create({ userId: session.userId, provider: 'google', type: 'oauth', name: 'Work Google', account: 'alice@example.com', credentials: { accessToken: 'ya29_work' } })
 		const gStatic = db.apps.create({ userId: session.userId, provider: 'google', type: 'static', name: 'Custom Proxy', baseUrl: upstreamUrl, credentials: { headers: { authorization: 'Bearer g_static' } } })
 		db.links.create({ sessionId: gMixedSess.id, appId: gOauth.id })

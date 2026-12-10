@@ -2,7 +2,7 @@ import * as common from './common.js'
 import * as db from '../db/index.js'
 import { listOauthProviders, requireOauthProvider } from '../providers/index.js'
 import { assertSsoLink } from '../sso.js'
-import { assertKeys, httpError, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString } from '../util.js'
+import { assertKeys, hasCapability, httpError, optionalString, parseAccountSpec, parseCapabilities, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
 	whoami,
@@ -30,7 +30,7 @@ function formatSession (s, currentSessionId) {
 		userId: s.userId,
 		...(s.parentId ? { parentId: s.parentId } : {}),
 		name: s.name,
-		admin: Boolean(s.admin),
+		capabilities: s.capabilities || [],
 		expiresAt: s.expiresAt,
 		ip: s.ip,
 		ua: s.ua,
@@ -66,7 +66,7 @@ function whoami (token, opts = {}, appUrl) {
 function listSessions (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, [])
-	const rawSessions = session.admin
+	const rawSessions = hasCapability(session, 'audit')
 		? db.sessions.listByUserId(session.userId)
 		: [session, ...db.sessions.listByParentId(session.id)]
 	return { sessions: rawSessions.map(s => formatSession(s, session.id)) }
@@ -76,10 +76,10 @@ function getSession (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId'])
 	const sessionId = requireNonEmptyString(opts.sessionId, 'sessionId')
-	if (!session.admin && sessionId !== session.id) {
+	if (!hasCapability(session, 'audit') && sessionId !== session.id) {
 		const target = db.sessions.getActive(sessionId)
 		if (!target || target.userId !== session.userId || target.parentId !== session.id) {
-			throw httpError(403, 'Access denied: session administration requires admin privileges')
+			throw httpError(403, 'Access denied: requires audit capability')
 		}
 		return { session: formatSession(target, session.id) }
 	}
@@ -102,15 +102,18 @@ function parseSessionTtl (ttl) {
 
 function createSession (token, opts = {}) {
 	const session = common.requireSession(token)
-	assertKeys(opts, ['name', 'admin', 'linkAppIds', 'policy', 'ttl'])
-	const { name, admin, linkAppIds = [], policy = null, ttl = null } = opts
+	assertKeys(opts, ['name', 'capabilities', 'linkAppIds', 'policy', 'ttl'])
+	const { name, capabilities, linkAppIds = [], policy = null, ttl = null } = opts
 	const cleanName = optionalString(name, 'name')
-	const isAdmin = requireBoolean(admin, 'admin', false)
-	if (!session.admin && isAdmin) {
-		throw httpError(403, 'Access denied: creating an admin session requires admin privileges')
+	const parsedCaps = parseCapabilities(capabilities, [])
+	for (const cap of parsedCaps) {
+		if (!hasCapability(session, cap)) {
+			throw httpError(403, `Access denied: granting "${cap}" requires ${cap} capability`)
+		}
 	}
+	const isAdmin = hasCapability(session, 'admin')
 	let expiresAt = parseSessionTtl(ttl)
-	if (!session.admin && session.expiresAt !== null) {
+	if (!isAdmin && session.expiresAt !== null) {
 		expiresAt = expiresAt === null ? session.expiresAt : Math.min(expiresAt, session.expiresAt)
 	}
 	if (!Array.isArray(linkAppIds)) {
@@ -121,7 +124,7 @@ function createSession (token, opts = {}) {
 		throw httpError(400, 'policy requires at least one appId in linkAppIds')
 	}
 	const linksToCreate = []
-	if (session.admin) {
+	if (isAdmin) {
 		for (const appId of linkAppIds) {
 			const app = common.requireApp(session.userId, appId)
 			linksToCreate.push({ appId: app.appId, shareId: app.shareId, ceilings: [] })
@@ -145,7 +148,7 @@ function createSession (token, opts = {}) {
 		parentId: session.id,
 		name: cleanName,
 		expiresAt,
-		admin: isAdmin ? 1 : 0
+		capabilities: parsedCaps
 	})
 	for (const link of linksToCreate) {
 		db.links.create({
@@ -162,7 +165,7 @@ function createSession (token, opts = {}) {
 			id: newSession.id,
 			parentId: newSession.parentId,
 			name: newSession.name,
-			admin: Boolean(newSession.admin),
+			capabilities: newSession.capabilities,
 			expiresAt: newSession.expiresAt,
 			token: newSession.token,
 			created: newSession.created
@@ -172,26 +175,27 @@ function createSession (token, opts = {}) {
 
 function updateSession (token, opts = {}) {
 	const session = common.requireSession(token)
-	assertKeys(opts, ['sessionId', 'name', 'admin', 'rotateToken'])
-	const { sessionId, name, admin, rotateToken } = opts
+	assertKeys(opts, ['sessionId', 'name', 'capabilities', 'rotateToken'])
+	const { sessionId, name, capabilities, rotateToken } = opts
 	if (sessionId !== undefined) requireNonEmptyString(sessionId, 'sessionId')
 	const targetId = sessionId || session.id
-	if (!session.admin && targetId !== session.id) {
-		throw httpError(403, 'Access denied: session administration requires admin privileges')
+	const isAdmin = hasCapability(session, 'admin')
+	if (!isAdmin && targetId !== session.id) {
+		throw httpError(403, 'Access denied: requires admin capability')
 	}
-	if (admin !== undefined && !session.admin) {
-		throw httpError(403, 'Access denied: changing admin privileges requires admin privileges')
+	if (capabilities !== undefined && !isAdmin) {
+		throw httpError(403, 'Access denied: changing capabilities requires admin capability')
 	}
-	if (name === undefined && admin === undefined && rotateToken === undefined) {
-		throw httpError(400, 'At least one of name, admin, or rotateToken is required')
+	if (name === undefined && capabilities === undefined && rotateToken === undefined) {
+		throw httpError(400, 'At least one of name, capabilities, or rotateToken is required')
 	}
 	const cleanName = name !== undefined ? optionalString(name, 'name') : undefined
-	const parsedAdmin = requireBoolean(admin, 'admin')
+	const parsedCaps = parseCapabilities(capabilities)
 	const shouldRotate = requireBoolean(rotateToken, 'rotateToken', false)
 	common.requireTargetSession(session.userId, targetId)
 	const updated = db.sessions.update(targetId, {
 		name: cleanName,
-		admin: parsedAdmin,
+		capabilities: parsedCaps,
 		rotateToken: shouldRotate
 	})
 	return {
@@ -209,9 +213,10 @@ function revokeSession (token, opts = {}) {
 	const session = common.requireSession(token)
 	if (sessionId !== undefined) requireNonEmptyString(sessionId, 'sessionId')
 	const shouldRevokeAllOthers = requireBoolean(allOthers, 'allOthers', false)
+	const isAdmin = hasCapability(session, 'admin')
 	if (shouldRevokeAllOthers) {
-		if (!session.admin) {
-			throw httpError(403, 'Access denied: revoking other sessions requires admin privileges')
+		if (!isAdmin) {
+			throw httpError(403, 'Access denied: revoking other sessions requires admin capability')
 		}
 		const userSessions = db.sessions.listByUserId(session.userId)
 		const others = userSessions.filter(s => s.id !== session.id)
@@ -225,10 +230,10 @@ function revokeSession (token, opts = {}) {
 		}
 	}
 	if (sessionId && sessionId !== session.id) {
-		if (!session.admin) {
+		if (!isAdmin) {
 			const target = db.sessions.getActive(sessionId)
 			if (!target || target.userId !== session.userId || target.parentId !== session.id) {
-				throw httpError(403, 'Access denied: revoking other sessions requires admin privileges')
+				throw httpError(403, 'Access denied: revoking other sessions requires admin capability')
 			}
 			db.sessions.remove(target.id)
 			return {
@@ -257,7 +262,7 @@ function revokeSession (token, opts = {}) {
 }
 
 function linkLogin (token, opts = {}, appUrl) {
-	const session = common.requireAdmin(token, 'Access denied: login administration requires admin privileges')
+	const session = common.requireCapability(token, 'admin', 'Access denied: login administration requires admin capability')
 	assertKeys(opts, ['provider', 'merge'])
 	const { provider, merge } = opts
 	const cleanProvider = optionalString(provider, 'provider')
@@ -285,7 +290,7 @@ function linkLogin (token, opts = {}, appUrl) {
 }
 
 function unlinkLogin (token, opts = {}) {
-	const session = common.requireAdmin(token, 'Access denied: login administration requires admin privileges')
+	const session = common.requireCapability(token, 'admin', 'Access denied: login administration requires admin capability')
 	assertKeys(opts, ['loginId', 'provider', 'account'])
 	const { loginId = null, provider = null, account = null } = opts
 	const { account: cleanAccount, provider: cleanProvider } = parseAccountSpec(account, provider)

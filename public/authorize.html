@@ -21,6 +21,11 @@
 				color: #333;
 			}
 
+			.admin-label:has(input:disabled) {
+				opacity: 0.55;
+				cursor: default;
+			}
+
 			.admin-hint {
 				font-size: 0.75rem;
 				color: #777;
@@ -46,10 +51,15 @@
 				</div>
 				<div class="admin-section" id="admin-group">
 					<label class="admin-label">
-						<input type="checkbox" name="admin" id="admin" value="true">
-						<span>Allow full administration (apps, sessions, shares, policies)</span>
+						<input type="checkbox" name="capabilities" id="cap-audit" value="audit">
+						<span>Audit (read-only sessions, apps, and logs)</span>
 					</label>
-					<div class="admin-hint">Grant permission to manage sessions, connect upstream apps, and configure routing policies. Leave unchecked for restricted or untrusted agents.</div>
+					<div class="admin-hint">Inspect active sessions, connected apps, and usage logs without modifying apps or policies.</div>
+					<label class="admin-label" style="margin-top: 0.75rem;">
+						<input type="checkbox" name="capabilities" id="cap-admin" value="admin">
+						<span>Admin (full control)</span>
+					</label>
+					<div class="admin-hint">Manage sessions, connect upstream apps, share access, and configure routing policies. Leave unchecked for restricted or untrusted agents.</div>
 				</div>
 				<div class="form-group" id="token-group" style="display: none;">
 					<label for="token">Admin Bearer Token</label>
@@ -108,13 +118,27 @@
 				}
 				const hiddenContainer = document.getElementById('hidden-inputs')
 				for (const [key, value] of Object.entries(params)) {
-					if (key === 'provider' || key === 'token' || key === 'admin' || key === 'session_name') continue
+					if (key === 'provider' || key === 'token' || key === 'admin' || key === 'capabilities' || key === 'session_name') continue
 					const input = document.createElement('input')
 					input.type = 'hidden'
 					input.name = key
 					input.value = value
 					hiddenContainer.appendChild(input)
 				}
+				const auditEl = document.getElementById('cap-audit')
+				const adminEl = document.getElementById('cap-admin')
+				let auditSelected = auditEl.checked
+				const syncCapabilities = () => {
+					const isAdmin = adminEl.checked
+					auditEl.disabled = isAdmin
+					auditEl.checked = isAdmin || auditSelected
+					auditEl.title = isAdmin ? 'Included by Admin' : ''
+				}
+				auditEl.addEventListener('change', () => {
+					auditSelected = auditEl.checked
+				})
+				adminEl.addEventListener('change', syncCapabilities)
+				syncCapabilities()
 			}
 
 			init()

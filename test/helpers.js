@@ -64,6 +64,7 @@ function createTestSession (opts = {}) {
 		account = `user-${randomUUID()}@example.com`,
 		provider = 'google',
 		admin = false,
+		capabilities = admin ? ['admin'] : [],
 		accessToken = 'ya29.fake-token',
 		refreshToken = '1//fake-refresh',
 		expiresAt = Date.now() + 3600000,
@@ -77,7 +78,7 @@ function createTestSession (opts = {}) {
 	const session = db.sessions.create({
 		userId: user.id,
 		name: 'Test Session',
-		admin: admin ? 1 : 0,
+		capabilities,
 		ip,
 		ua
 	})

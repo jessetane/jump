@@ -4,7 +4,7 @@ import * as db from '../db/index.js'
 import { getProvider, isOauthProviderAllowed, listOauthProviders, requireOauthProvider, summarizeScopes } from '../providers/index.js'
 import { assertSsoLogin, canSsoLink, assertSsoLink, shouldClaimUnscoped } from '../sso.js'
 import { isLoopbackHost } from '../net.js'
-import { httpError, isPlainObject } from '../util.js'
+import { hasCapability, httpError, isPlainObject, parseCapabilities } from '../util.js'
 
 export {
 	isAllowedRedirectUri,
@@ -252,13 +252,13 @@ function prepareAuthorize (query) {
 	}
 }
 
-function completeLogin ({ user, clientId, clientRedirectUri, clientState, codeChallenge, codeChallengeMethod, name: rawName, admin, ip, ua, appIds = [] }) {
-	const name = rawName || (admin ? 'Admin Session' : 'Default Session')
+function completeLogin ({ user, clientId, clientRedirectUri, clientState, codeChallenge, codeChallengeMethod, name: rawName, capabilities = [], ip, ua, appIds = [] }) {
+	const name = rawName || (capabilities.includes('admin') ? 'Admin Session' : capabilities.includes('audit') ? 'Audit Session' : 'Default Session')
 	if (clientRedirectUri) {
 		const authCode = db.states.createAuthCode({
 			userId: user.id,
 			name,
-			admin: admin ? 1 : 0,
+			capabilities,
 			ip,
 			ua,
 			appIds: common.filterValidTargets(user.id, appIds).map(t => t.targetId),
@@ -275,7 +275,7 @@ function completeLogin ({ user, clientId, clientRedirectUri, clientState, codeCh
 	const session = db.sessions.create({
 		userId: user.id,
 		name,
-		admin: admin ? 1 : 0,
+		capabilities,
 		ip,
 		ua
 	})
@@ -302,7 +302,7 @@ function redirectToVerifyOrComplete (base, opts) {
 		codeChallenge: opts.codeChallenge,
 		codeChallengeMethod: opts.codeChallengeMethod,
 		name: opts.name,
-		admin: opts.admin,
+		capabilities: opts.capabilities || [],
 		ip: opts.ip
 	})
 	return { kind: 'redirect', url: `${base}/oauth/verify?code=${verifyCode}` }
@@ -321,14 +321,14 @@ function requireAuthorizeProvider (name) {
 }
 
 function submitAuthorizeConsent (fields = {}, { base, ip, ua }) {
-	const { provider: rawProvider, token: rawToken, session_name: rawSessionName, code: rawCode, admin: rawAdmin, ...query } = fields
+	const { provider: rawProvider, token: rawToken, session_name: rawSessionName, code: rawCode, capabilities: rawCapabilities, ...query } = fields
 	const str = v => v === undefined || v === null ? '' : String(v)
 	const providerName = str(rawProvider).trim().toLowerCase() || null
 	const localToken = str(rawToken).trim() || null
 	const sessionName = str(rawSessionName).trim() || null
 	const setupCode = str(rawCode).trim() || null
-	const adminVal = str(rawAdmin)
-	const admin = adminVal === 'true' || adminVal === '1' || adminVal === 'on' ? 1 : 0
+	const capList = Array.isArray(rawCapabilities) ? rawCapabilities : (rawCapabilities ? [str(rawCapabilities)] : [])
+	const capabilities = parseCapabilities(capList, [])
 	const { codeChallenge, codeChallengeMethod } = validateAuthorizeParams(query)
 	const clientId = query.client_id || null
 	const clientRedirectUri = query.redirect_uri || null
@@ -340,7 +340,7 @@ function submitAuthorizeConsent (fields = {}, { base, ip, ua }) {
 			throw httpError(403, 'Access denied: local token sign-in is disabled when OAuth providers are configured.', { logDetail: 'POST /oauth/authorize/consent rejected: local token sign-in disabled' })
 		}
 		const adminSession = db.sessions.getByToken(localToken)
-		const user = adminSession?.admin ? db.users.get(adminSession.userId) : null
+		const user = hasCapability(adminSession, 'admin') ? db.users.get(adminSession.userId) : null
 		if (!user) {
 			throw httpError(403, 'Access denied: valid admin bearer token required.', { logDetail: 'POST /oauth/authorize/consent rejected: valid admin bearer token required' })
 		}
@@ -352,7 +352,7 @@ function submitAuthorizeConsent (fields = {}, { base, ip, ua }) {
 			codeChallenge,
 			codeChallengeMethod,
 			name,
-			admin,
+			capabilities,
 			ip,
 			ua
 		})
@@ -393,7 +393,7 @@ function submitAuthorizeConsent (fields = {}, { base, ip, ua }) {
 				codeChallenge,
 				codeChallengeMethod,
 				name,
-				admin,
+				capabilities,
 				merge: linkMerge,
 				setupStateId: linkSetupStateId,
 				sessionId: linkSession ? linkSession.id : null,
@@ -435,9 +435,10 @@ function getVerifyContext (code) {
 		const scopeSummary = summarizeScopes(app.scopes, provider?.services)
 		const baseName = app.name || provider?.name || `${app.provider} app`
 		const label = scopeSummary ? `${baseName} · ${scopeSummary}` : baseName
+		const isAdmin = hasCapability(state, 'admin')
 		const checked = targetSession
-			? (linkedTargetIds.has(app.id) || (Boolean(state.admin) && newIds.has(app.id)))
-			: Boolean(state.admin)
+			? (linkedTargetIds.has(app.id) || (isAdmin && newIds.has(app.id)))
+			: isAdmin
 		return { id: app.id, label, account, checked }
 	})
 	return {
@@ -485,7 +486,7 @@ function submitVerify ({ code, appIds, ip, ua }) {
 		codeChallenge: state.codeChallenge,
 		codeChallengeMethod: state.codeChallengeMethod,
 		name: state.name,
-		admin: state.admin,
+		capabilities: state.capabilities,
 		ip: state.ip || ip,
 		ua,
 		appIds
@@ -522,7 +523,7 @@ async function exchangeUpstreamCallback ({ code, error, errorDescription, state:
 function completeUpstreamAuth ({ provider, oauthState, exchanged, base }) {
 	const { account } = exchanged
 	const session = oauthState.sessionId ? db.sessions.getActive(oauthState.sessionId) : null
-	if (!session || !session.admin) {
+	if (!hasCapability(session, 'admin')) {
 		throw httpError(403, 'Access denied: admin session required.', { logDetail: `GET /oauth/callback (${provider.id} auth) rejected: admin session required` })
 	}
 	const cleanAccount = String(account).trim().toLowerCase()
@@ -567,7 +568,7 @@ function completeUpstreamAuth ({ provider, oauthState, exchanged, base }) {
 			sessionId: updatedSession.id,
 			provider: provider.id,
 			name: cleanAccount,
-			admin: updatedSession.admin ? 1 : 0,
+			capabilities: updatedSession.capabilities,
 			merge: willMerge,
 			newAppIds,
 			ip: oauthState.ip
@@ -591,7 +592,7 @@ function completeUpstreamLogin ({ provider, oauthState, exchanged, base, ua }) {
 		codeChallenge: oauthState.codeChallenge,
 		codeChallengeMethod: oauthState.codeChallengeMethod,
 		name: oauthState.name,
-		admin: oauthState.admin,
+		capabilities: oauthState.capabilities,
 		ip: oauthState.ip,
 		ua
 	})
@@ -657,10 +658,10 @@ function exchangeToken (params = {}, { ip, ua } = {}) {
 	const withRefresh = !authCode.clientId?.startsWith('client_bearer_')
 	const session = db.sessions.create({
 		userId: user.id,
-		name: authCode.name || (authCode.admin ? 'Admin Session' : 'Default Session'),
+		name: authCode.name || (hasCapability(authCode, 'admin') ? 'Admin Session' : hasCapability(authCode, 'audit') ? 'Audit Session' : 'Default Session'),
 		refreshToken: withRefresh ? randomUUID() : null,
 		expiresAt: withRefresh ? Date.now() + 3600 * 1000 : null,
-		admin: authCode.admin ? 1 : 0,
+		capabilities: authCode.capabilities,
 		ip: authCode.ip || ip,
 		ua: ua || authCode.ua || null
 	})

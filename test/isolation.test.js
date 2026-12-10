@@ -6,8 +6,8 @@ useServer()
 
 test('admin vs non-admin tool filtering, capability gates, and non-escalation', async () => {
 	const user = db.logins.resolveUser('google', 'roles@example.com')
-	const admin = db.sessions.create({ userId: user.id, admin: 1 })
-	const worker = db.sessions.create({ userId: user.id, admin: 0 })
+	const admin = db.sessions.create({ userId: user.id, capabilities: ['admin'] })
+	const worker = db.sessions.create({ userId: user.id, capabilities: [] })
 	const app = db.apps.create({ userId: user.id, provider: 'google', type: 'oauth', name: 'G', expiresAt: Date.now() + 3600000 })
 	db.links.create({ sessionId: admin.id, appId: app.id })
 	db.links.create({ sessionId: worker.id, appId: app.id })
@@ -20,15 +20,17 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 	assert.ok(adminControl.inputSchema.properties.action.enum.includes('update_app'))
 	assert.ok(adminControl.inputSchema.properties.action.enum.includes('list_logs'))
 	assert.deepEqual(workerControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'revoke_session'])
-	assert.equal(workerControl.inputSchema.properties.admin, undefined)
+	assert.equal(workerControl.inputSchema.properties.capabilities, undefined)
 	const workerListed = JSON.parse((await mcp(worker.token, 'control', { action: 'list_sessions' })).content[0].text).sessions
 	assert.deepEqual(workerListed.map(s => s.id), [worker.id])
 	for (const args of [
 		{ action: 'get_session', sessionId: admin.id },
-		{ action: 'create_session', admin: true },
+		{ action: 'create_session', capabilities: ['admin'] },
+		{ action: 'create_session', capabilities: ['audit'] },
 		{ action: 'revoke_session', sessionId: admin.id },
 		{ action: 'revoke_session', allOthers: true },
-		{ action: 'update_session', admin: true },
+		{ action: 'update_session', capabilities: ['admin'] },
+		{ action: 'list_apps' },
 		{ action: 'update_app', appId: app.id, name: 'X' },
 		{ action: 'link_login', provider: 'google' },
 		{ action: 'unlink_login', provider: 'google' },
@@ -37,7 +39,27 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 	]) {
 		const res = await mcp(worker.token, 'control', args)
 		assert.equal(res.isError, true, `Non-admin must be blocked from ${args.action}`)
-		assert.match(res.content[0].text, /requires admin privileges/)
+		assert.match(res.content[0].text, /requires (admin|audit) capability/)
+	}
+	const auditor = db.sessions.create({ userId: user.id, capabilities: ['audit'] })
+	const auditTools = (await req('POST', '/mcp', { token: auditor.token, body: { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} } })).data.result.tools
+	const auditControl = auditTools.find(t => t.name === 'control')
+	assert.deepEqual(auditControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'revoke_session', 'list_apps', 'list_logs'])
+	assert.deepEqual(auditControl.inputSchema.properties.capabilities.items.enum, ['audit'])
+	assert.ok(JSON.parse((await mcp(auditor.token, 'control', { action: 'list_sessions' })).content[0].text).sessions.some(s => s.id === admin.id))
+	assert.equal((await mcp(auditor.token, 'control', { action: 'get_session', sessionId: admin.id })).isError, undefined)
+	assert.equal((await mcp(auditor.token, 'control', { action: 'list_apps' })).isError, undefined)
+	assert.equal((await mcp(auditor.token, 'control', { action: 'list_logs', sessionId: admin.id })).isError, undefined)
+	const auditChild = JSON.parse((await mcp(auditor.token, 'control', { action: 'create_session', name: 'Sub-Auditor', capabilities: ['audit'] })).content[0].text).session
+	assert.deepEqual(auditChild.capabilities, ['audit'])
+	for (const args of [
+		{ action: 'create_session', capabilities: ['admin'] },
+		{ action: 'update_app', appId: app.id, name: 'X' },
+		{ action: 'revoke_session', sessionId: admin.id }
+	]) {
+		const res = await mcp(auditor.token, 'control', args)
+		assert.equal(res.isError, true, `Auditor must be blocked from ${args.action}`)
+		assert.match(res.content[0].text, /requires admin capability/)
 	}
 	assert.equal((await mcp(worker.token, 'control', { action: 'update_session', name: 'Renamed Self' })).isError, undefined)
 	assert.equal((await mcp(worker.token, 'control', { action: 'get_session', sessionId: worker.id })).isError, undefined)
@@ -77,9 +99,9 @@ test('non-admin privilege attenuation enforces monotonic policy ceilings, app su
 			],
 			ttl: 120
 		})).content[0].text).session
-		const escAdmin = await mcp(worker.token, 'control', { action: 'create_session', admin: true, linkAppIds: [stripeApp.id] })
+		const escAdmin = await mcp(worker.token, 'control', { action: 'create_session', capabilities: ['admin'], linkAppIds: [stripeApp.id] })
 		assert.equal(escAdmin.isError, true)
-		assert.match(escAdmin.content[0].text, /requires admin privileges/)
+		assert.match(escAdmin.content[0].text, /requires admin capability/)
 		const escApp = await mcp(worker.token, 'control', { action: 'create_session', linkAppIds: [unlinkedApp.id] })
 		assert.equal(escApp.isError, true)
 		assert.match(escApp.content[0].text, /not linked to this session/)
@@ -91,7 +113,7 @@ test('non-admin privilege attenuation enforces monotonic policy ceilings, app su
 			ttl: 3600
 		})).content[0].text).session
 		assert.equal(childNarrow.parentId, worker.id)
-		assert.equal(childNarrow.admin, false)
+		assert.deepEqual(childNarrow.capabilities, [])
 		assert.ok(childNarrow.expiresAt <= worker.expiresAt, 'child TTL must not exceed parent expiresAt')
 		const childNoTtl = JSON.parse((await mcp(worker.token, 'control', {
 			action: 'create_session',
@@ -173,7 +195,7 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		assert.equal(shareRes.userId, null)
 		assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM users').get().n, usersBefore, 'Pending share must never create stub users')
 		const dan = db.logins.resolveUser('google', 'dan-share@acme.com', { allowUnscoped: true })
-		const danAdmin = db.sessions.create({ userId: dan.id, admin: 1 })
+		const danAdmin = db.sessions.create({ userId: dan.id, capabilities: ['admin'] })
 		const danListed = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_apps' })).content[0].text).apps
 		assert.equal(danListed.length, 1)
 		assert.equal(danListed[0].id, shareRes.shareId)
@@ -284,7 +306,7 @@ test('SSO_DOMAINS pinning prevents wrong-IdP login/linking, claim hijacking, and
 			const okState = db.states.createState({ mode: 'login', provider: 'google' })
 			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${okState}`)).status, 200)
 			const corpUser = db.logins.findUserByAccount('alice@corp.com', 'google')
-			const corpAdmin = db.sessions.create({ userId: corpUser.id, admin: 1 })
+			const corpAdmin = db.sessions.create({ userId: corpUser.id, capabilities: ['admin'] })
 			assert.equal((await mcp(corpAdmin.token, 'control', { action: 'link_login', provider: 'github' })).isError, true)
 			const ssoBlockedSetup = db.states.createState({ mode: 'setup_link', sessionId: corpAdmin.id, provider: 'github' })
 			assert.equal((await origFetch(`${baseUrl()}/oauth/authorize?code=${ssoBlockedSetup}`)).status, 403)
@@ -310,7 +332,7 @@ test('SSO_DOMAINS pinning prevents wrong-IdP login/linking, claim hijacking, and
 				assert.equal((await req('GET', `/oauth/authorize?code=${badSsoCode}`)).status, 500, 'authorize propagates invalid SSO_DOMAINS instead of swallowing')
 			})
 			const contractor = db.logins.resolveUser('github', 'contractor-gh')
-			const contractorAdmin = db.sessions.create({ userId: contractor.id, admin: 1 })
+			const contractorAdmin = db.sessions.create({ userId: contractor.id, capabilities: ['admin'] })
 			gEmail = 'bob@corp.com'
 			const linkPinnedOntoOther = db.states.createState({ mode: 'auth', sessionId: contractorAdmin.id, provider: 'google' })
 			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${linkPinnedOntoOther}`)).status, 403)
@@ -326,7 +348,7 @@ test('SSO_DOMAINS pinning prevents wrong-IdP login/linking, claim hijacking, and
 			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c&state=${rightIdpClaim}`, { redirect: 'manual' })).status, 302)
 			assert.equal(db.shares.listByUserId(db.logins.findUserByAccount('member@partner.io', 'github').id).length, 1)
 			const strictUser = db.logins.resolveUser('google', 'boss@strictcorp.com')
-			const strictAdmin = db.sessions.create({ userId: strictUser.id, admin: 1 })
+			const strictAdmin = db.sessions.create({ userId: strictUser.id, capabilities: ['admin'] })
 			const strictApp = db.apps.create({ userId: strictUser.id, provider: 'stripe', type: 'static', baseUrl: 'https://api.stripe.com', credentials: { headers: { authorization: 'Bearer sk' } } })
 			assert.equal((await mcp(strictAdmin.token, 'control', { action: 'share_app', appId: strictApp.id, account: 'ext', provider: 'github' })).isError, true)
 			assert.equal((await mcp(strictAdmin.token, 'control', { action: 'share_app', appId: strictApp.id, account: 'ally@partner.io' })).isError, true)
@@ -349,7 +371,7 @@ test('login-key lifecycle, lockout guard, verified-email pending claim guard, an
 	const unverifiedUser = db.logins.resolveUser('custom_unverified_idp', 'prec-claim@acme.com')
 	assert.equal(db.shares.listByUserId(unverifiedUser.id).length, 0, 'Unverified-email provider never claims unscoped pending email shares')
 	await withEnv({ GITHUB_CLIENT_ID: 'gh-id', GITHUB_CLIENT_SECRET: 'gh-sec' }, async () => {
-		const soleWorker = db.sessions.create({ userId: sole.user.id, admin: 0 })
+		const soleWorker = db.sessions.create({ userId: sole.user.id, capabilities: [] })
 		assert.equal((await req('POST', '/api/logins', { token: soleWorker.token, body: { provider: 'github' } })).status, 403)
 		const linkLoginRes = await req('POST', '/api/logins', { token: sole.session.token, body: { provider: 'github' } })
 		assert.equal(linkLoginRes.status, 201)
@@ -373,16 +395,16 @@ test('login-key lifecycle, lockout guard, verified-email pending claim guard, an
 		}, async origFetch => {
 			const older = db.logins.resolveUser('google', 'primary-owner@example.com')
 			db.sqlite.prepare('UPDATE users SET created = ? WHERE id = ?').run('2026-01-01T00:00:00.000Z', older.id)
-			const olderSess = db.sessions.create({ userId: older.id, admin: 1 })
+			const olderSess = db.sessions.create({ userId: older.id, capabilities: ['admin'] })
 			const olderApp = db.apps.create({ userId: older.id, provider: 'stripe', type: 'static', name: 'Older Stripe', baseUrl: 'https://api.stripe.com', credentials: { headers: { authorization: 'Bearer sk_old' } } })
 			db.links.create({ sessionId: olderSess.id, appId: olderApp.id })
 			const newer = db.logins.resolveUser('github', 'accidental-new-gh')
-			const newerSess = db.sessions.create({ userId: newer.id, admin: 1 })
+			const newerSess = db.sessions.create({ userId: newer.id, capabilities: ['admin'] })
 			const absorbedApp = db.apps.create({ userId: newer.id, provider: 'linear', type: 'static', baseUrl: 'https://api.linear.app', credentials: { headers: { authorization: 'lin_absorbed' } } })
 			await mcp(olderSess.token, 'control', { action: 'share_app', appId: olderApp.id, account: 'github:accidental-new-gh' })
 			const looserShare = db.shares.upsert({ userId: newer.id, account: 'accidental-new-gh', authProvider: 'github', appId: shayApp.id, policy: [{ action: 'allow', path: '/v1/*' }] })
 			const stricterShare = db.shares.upsert({ userId: older.id, account: 'primary-owner@example.com', authProvider: 'google', appId: shayApp.id, policy: [{ action: 'allow', methods: ['GET'], path: '/v1/charges' }] })
-			const olderWorker = db.sessions.create({ userId: older.id, admin: 0 })
+			const olderWorker = db.sessions.create({ userId: older.id, capabilities: [] })
 			db.links.create({ sessionId: olderWorker.id, appId: stricterShare.appId, shareId: stricterShare.id })
 			const conflictState = db.states.createState({ mode: 'auth', sessionId: newerSess.id, provider: 'google', merge: false })
 			assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=g&state=${conflictState}`)).status, 409)
@@ -411,7 +433,7 @@ test('login-key lifecycle, lockout guard, verified-email pending claim guard, an
 			const revStrictEarlier = db.shares.upsert({ userId: earlierUser.id, account: 'earlier-merge@example.com', authProvider: 'google', appId: revOwner.app.id, policy: [{ action: 'allow', methods: ['GET'], path: '/strict/**' }] })
 			db.sqlite.prepare('UPDATE shares SET created = ? WHERE id = ?').run('2026-01-02T00:00:00.000Z', revStrictEarlier.id)
 			const revLooseLater = db.shares.upsert({ userId: laterUser.id, account: 'later-merge-gh', authProvider: 'github', appId: revOwner.app.id, policy: [{ action: 'allow', path: '/**' }] })
-			const laterWorker = db.sessions.create({ userId: laterUser.id, admin: 0 })
+			const laterWorker = db.sessions.create({ userId: laterUser.id, capabilities: [] })
 			db.links.create({ sessionId: laterWorker.id, appId: revLooseLater.appId, shareId: revLooseLater.id })
 			const sameExtApp = db.apps.create({ userId: revOwner.user.id, provider: 'stripe', type: 'static', baseUrl: 'https://api.stripe.com', credentials: { headers: { authorization: 'Bearer sk_same' } } })
 			const samePolicy = [{ action: 'allow', path: '/v1/charges' }]
@@ -427,7 +449,7 @@ test('login-key lifecycle, lockout guard, verified-email pending claim guard, an
 				const pinned = db.logins.resolveUser('google', 'staff@isolated.corp')
 				db.logins.upsert({ userId: pinned.id, provider: 'github', account: 'sso-bridge-gh' })
 				const outsider = db.logins.resolveUser('google', 'outsider@gmail.com')
-				const outsiderSess = db.sessions.create({ userId: outsider.id, admin: 1 })
+				const outsiderSess = db.sessions.create({ userId: outsider.id, capabilities: ['admin'] })
 				ghLogin = 'sso-bridge-gh'
 				const ssoMergeState = db.states.createState({ mode: 'auth', sessionId: outsiderSess.id, provider: 'github', merge: true })
 				assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=gh&state=${ssoMergeState}`)).status, 403, 'Merge rejects absorbing logins violating SSO_DOMAINS')

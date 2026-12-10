@@ -2,13 +2,13 @@ import * as db from '../db/index.js'
 import { logOauthRedirect } from '../providers/index.js'
 import { parsePolicy, validatePolicy } from '../policy.js'
 import { getBaseUrl } from '../net.js'
-import { httpError, requireNonEmptyString } from '../util.js'
+import { hasCapability, httpError, requireNonEmptyString } from '../util.js'
 
 export {
 	resolveOrigin,
 	parseValidPolicy,
 	requireSession,
-	requireAdmin,
+	requireCapability,
 	requireTargetSession,
 	requireApp,
 	getOwnedApp,
@@ -41,9 +41,9 @@ function requireSession (token) {
 	return session
 }
 
-function requireAdmin (token, message = 'Access denied: app administration requires admin privileges') {
+function requireCapability (token, cap, message = `Access denied: requires ${cap} capability`) {
 	const session = requireSession(token)
-	if (!session.admin) {
+	if (!hasCapability(session, cap)) {
 		throw httpError(403, message)
 	}
 	return session
@@ -74,7 +74,7 @@ function requireApp (userId, appId, { allowShare = true } = {}) {
 }
 
 function getOwnedApp (session, appId, { providerId = null, type = null } = {}) {
-	if (!session?.admin || !appId) return null
+	if (!hasCapability(session, 'admin') || !appId) return null
 	const app = db.apps.get(appId)
 	if (!app || app.userId !== session.userId) return null
 	if (providerId && app.provider !== providerId) return null
@@ -169,7 +169,7 @@ function resolveSetup (setup, { mode, providerId = null, appType = null, route =
 	if (!setup || setup.mode !== mode) return null
 	if (providerId && setup.provider && setup.provider !== providerId) return null
 	const session = setup.sessionId ? db.sessions.getActive(setup.sessionId) : null
-	if (!session?.admin) return null
+	if (!hasCapability(session, 'admin')) return null
 	let existingApp = null
 	if (setup.reauthAppId) {
 		existingApp = getOwnedApp(session, setup.reauthAppId, { providerId: setup.provider || providerId, type: appType })

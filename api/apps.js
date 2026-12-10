@@ -4,7 +4,7 @@ import { RESERVED_PROVIDERS, isValidProviderId, getProvider, isOauthProviderAllo
 import { resolveShareProvider } from '../sso.js'
 import { parsePolicy } from '../policy.js'
 import { validateBaseUrl } from '../net.js'
-import { HOP_BY_HOP_HEADERS, assertKeys, httpError, isPlainObject, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString } from '../util.js'
+import { HOP_BY_HOP_HEADERS, assertKeys, hasCapability, httpError, isPlainObject, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
 	list,
@@ -214,7 +214,7 @@ function saveAppConnection ({ session, existingApp, createData, updateData, shou
 }
 
 function requireShareTarget (token, opts = {}, allowedKeys = ['appId', 'account', 'provider']) {
-	const session = common.requireAdmin(token)
+	const session = common.requireCapability(token, 'admin')
 	assertKeys(opts, allowedKeys)
 	const { appId, account, provider = null } = opts
 	const cleanAppId = requireNonEmptyString(appId, 'appId')
@@ -227,7 +227,7 @@ function requireShareTarget (token, opts = {}, allowedKeys = ['appId', 'account'
 }
 
 function list (token, opts = {}) {
-	const session = common.requireAdmin(token)
+	const session = common.requireCapability(token, 'audit')
 	assertKeys(opts, [])
 	const ownedApps = db.apps.listByUserId(session.userId)
 	const sharedApps = db.shares.listByUserId(session.userId)
@@ -250,7 +250,7 @@ function list (token, opts = {}) {
 }
 
 function connect (token, opts = {}, appUrl) {
-	const session = common.requireAdmin(token)
+	const session = common.requireCapability(token, 'admin')
 	assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'link'])
 	let { provider, type, name, credentials, baseUrl, appId, services, policy, link } = opts
 	provider = provider === undefined || provider === null ? null : requireValidProviderId(provider)
@@ -372,7 +372,7 @@ function connect (token, opts = {}, appUrl) {
 }
 
 async function disconnect (token, opts = {}) {
-	const session = common.requireAdmin(token)
+	const session = common.requireCapability(token, 'admin')
 	assertKeys(opts, ['appId', 'revoke'])
 	const { appId, revoke } = opts
 	const targetApp = common.requireApp(session.userId, appId)
@@ -398,7 +398,7 @@ async function disconnect (token, opts = {}) {
 }
 
 function update (token, opts = {}) {
-	const session = common.requireAdmin(token)
+	const session = common.requireCapability(token, 'admin')
 	assertKeys(opts, ['appId', 'name', 'baseUrl', 'credentials', 'policy'])
 	const { appId, name, baseUrl, credentials, policy } = opts
 	const targetApp = common.requireApp(session.userId, appId, { allowShare: false })
@@ -480,7 +480,7 @@ function unshare (token, opts = {}) {
 }
 
 function link (token, opts = {}) {
-	const session = common.requireAdmin(token, 'Access denied: link administration requires admin privileges')
+	const session = common.requireCapability(token, 'admin', 'Access denied: link administration requires admin capability')
 	assertKeys(opts, ['sessionId', 'appId', 'policy'])
 	const { sessionId, appId, policy = null } = opts
 	const linkPolicy = common.parseValidPolicy(policy)
@@ -501,7 +501,7 @@ function link (token, opts = {}) {
 }
 
 function unlink (token, opts = {}) {
-	const session = common.requireAdmin(token, 'Access denied: link administration requires admin privileges')
+	const session = common.requireCapability(token, 'admin', 'Access denied: link administration requires admin capability')
 	assertKeys(opts, ['sessionId', 'appId'])
 	const { sessionId, appId } = opts
 	const targetSession = common.requireTargetSession(session.userId, sessionId)
@@ -735,7 +735,7 @@ function completeConnect ({ provider, oauthState, exchanged }) {
 		throw httpError(400, `Invalid upstream base URL returned by ${provider.name}.`)
 	}
 	const session = oauthState.sessionId ? db.sessions.getActive(oauthState.sessionId) : null
-	if (!session || !session.admin) {
+	if (!hasCapability(session, 'admin')) {
 		throw httpError(403, 'Access denied: admin session required.', { logDetail: `GET /oauth/callback (${provider.id} connect) rejected: admin session required` })
 	}
 	let existingApp = null

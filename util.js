@@ -4,6 +4,7 @@ export {
 	APP_NAME,
 	APP_VERSION,
 	APP_DESCRIPTION,
+	CAPABILITIES,
 	HOP_BY_HOP_HEADERS,
 	getRawBody,
 	getBody,
@@ -25,12 +26,16 @@ export {
 	assertKeys,
 	tightenFileMode,
 	requireBoolean,
+	hasCapability,
+	parseCapabilities,
 	optionalString,
 	requireNonEmptyString,
 	streamAbortError
 }
 
 const { name: APP_NAME, version: APP_VERSION, description: APP_DESCRIPTION } = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+
+const CAPABILITIES = ['audit', 'admin']
 
 const HOP_BY_HOP_HEADERS = [
 	'connection',
@@ -97,6 +102,32 @@ function requireBoolean (val, name, defaultValue = undefined) {
 		if (lower === 'false' || lower === '0') return false
 	}
 	throw httpError(400, `${name} must be a boolean`)
+}
+
+function hasCapability (session, cap) {
+	const caps = session?.capabilities
+	if (!Array.isArray(caps)) return false
+	return caps.includes('admin') || caps.includes(cap)
+}
+
+function parseCapabilities (val, defaultValue = undefined) {
+	if (val === undefined) return defaultValue
+	if (val === null) return []
+	if (!Array.isArray(val)) {
+		throw httpError(400, 'capabilities must be an array of strings')
+	}
+	const out = []
+	for (const entry of val) {
+		if (typeof entry !== 'string') {
+			throw httpError(400, 'capabilities entries must be strings')
+		}
+		const clean = entry.trim()
+		if (!CAPABILITIES.includes(clean)) {
+			throw httpError(400, `Unknown capability: ${clean}`)
+		}
+		if (!out.includes(clean)) out.push(clean)
+	}
+	return out
 }
 
 function optionalString (val, label) {
