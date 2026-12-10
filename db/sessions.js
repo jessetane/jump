@@ -289,6 +289,7 @@ function update (id, { name, capabilities, rotateToken = false } = {}) {
 	if (capabilities !== undefined) {
 		sets.push('capabilities = ?')
 		params.push(JSON.stringify(capabilities))
+		if (capabilities.includes('admin')) sets.push('parent_id = NULL')
 	}
 	if (rotateToken) {
 		rotatedToken = randomUUID()
