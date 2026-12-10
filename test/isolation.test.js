@@ -134,6 +134,10 @@ test('non-admin privilege attenuation enforces monotonic policy ceilings, app su
 			name: 'Grandchild',
 			linkAppIds: [stripeApp.id]
 		})).content[0].text).session
+		const gcWhoami = JSON.parse((await mcp(grandchild.token, 'control', { action: 'whoami' })).content[0].text)
+		assert.equal(gcWhoami.session.apps[0].policy, null)
+		assert.equal(gcWhoami.session.apps[0].ceilings.length, 2, 'grandchild inspection must expose both ancestor policy ceilings')
+		assert.ok(Array.isArray(gcWhoami.session.apps[0].ceilings[0]), 'ceilings must be parsed rule arrays, not JSON strings')
 		assert.equal((await req('GET', '/api/stripe/v1/customers/123', { token: grandchild.token })).status, 200)
 		const gcInvoice = await req('GET', '/api/stripe/v1/invoices/123', { token: grandchild.token })
 		assert.equal(gcInvoice.status, 403)

@@ -136,6 +136,7 @@ function formatUpstreamMeta (app) {
 function formatLinkApp (link) {
 	const appPolicy = parsePolicy(link.app.policy)
 	const linkPolicy = parsePolicy(link.policy)
+	const ceilings = link.ceilings.length ? { ceilings: link.ceilings } : {}
 	if (link.share) {
 		const sharePolicy = parsePolicy(link.share.policy)
 		return {
@@ -155,12 +156,14 @@ function formatLinkApp (link) {
 			sharedBy: link.share.sharedBy || null,
 			...(appPolicy !== null ? { appPolicy } : {}),
 			...(sharePolicy !== null ? { sharePolicy } : {}),
+			...ceilings,
 			policy: linkPolicy
 		}
 	}
 	return {
 		...formatUpstreamMeta(link.app),
 		...(appPolicy !== null ? { appPolicy } : {}),
+		...ceilings,
 		policy: linkPolicy
 	}
 }

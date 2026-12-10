@@ -1,6 +1,7 @@
 import * as common from './common.js'
 import * as db from '../db/index.js'
 import { listOauthProviders, requireOauthProvider } from '../providers/index.js'
+import { parsePolicy } from '../policy.js'
 import { assertSsoLink } from '../sso.js'
 import { assertKeys, hasCapability, httpError, optionalString, parseAccountSpec, parseCapabilities, requireBoolean, requireNonEmptyString } from '../util.js'
 
@@ -137,9 +138,10 @@ function createSession (token, opts = {}) {
 			if (!parentLink) {
 				throw httpError(403, `Access denied: app ${cleanId} is not linked to this session`)
 			}
+			const parentPolicy = parsePolicy(parentLink.policy)
 			const ceilings = [
 				...parentLink.ceilings,
-				...(parentLink.policy ? [parentLink.policy] : [])
+				...(parentPolicy ? [parentPolicy] : [])
 			]
 			linksToCreate.push({ appId: parentLink.appId, shareId: parentLink.shareId, ceilings })
 		}
