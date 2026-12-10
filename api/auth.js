@@ -184,8 +184,7 @@ function updateSession (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId', 'name', 'capabilities', 'rotateToken'])
 	const { sessionId, name, capabilities, rotateToken } = opts
-	if (sessionId !== undefined) requireNonEmptyString(sessionId, 'sessionId')
-	const targetId = sessionId || session.id
+	const targetId = sessionId !== undefined ? requireNonEmptyString(sessionId, 'sessionId') : session.id
 	const isAdmin = hasCapability(session, 'admin')
 	if (!isAdmin && targetId !== session.id) {
 		throw httpError(403, 'Access denied: requires admin capability')
@@ -218,7 +217,7 @@ function revokeSession (token, opts = {}) {
 	const session = common.requireSession(token)
 	assertKeys(opts, ['sessionId', 'allOthers'])
 	const { sessionId, allOthers } = opts
-	if (sessionId !== undefined) requireNonEmptyString(sessionId, 'sessionId')
+	const targetSessionId = sessionId !== undefined ? requireNonEmptyString(sessionId, 'sessionId') : null
 	const shouldRevokeAllOthers = requireBoolean(allOthers, 'allOthers', false)
 	const isAdmin = hasCapability(session, 'admin')
 	if (shouldRevokeAllOthers) {
@@ -236,8 +235,8 @@ function revokeSession (token, opts = {}) {
 			message: `Revoked ${others.length} other session(s).`
 		}
 	}
-	if (sessionId && sessionId !== session.id) {
-		const target = resolveTargetSession(session, sessionId, 'admin', 'Access denied: revoking other sessions requires admin capability')
+	if (targetSessionId && targetSessionId !== session.id) {
+		const target = resolveTargetSession(session, targetSessionId, 'admin', 'Access denied: revoking other sessions requires admin capability')
 		db.sessions.remove(target.id)
 		return {
 			revoked: true,
