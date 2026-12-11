@@ -2,7 +2,7 @@
 	"name": "jump",
 	"version": "0.1.0",
 	"type": "module",
-	"description": "MCP proxy for HTTP APIs",
+	"description": "MCP & HTTP proxy for agents",
 	"license": "MIT",
 	"author": "Jesse Tane <jesse.tane@gmail.com>",
 	"repository": {
