@@ -625,6 +625,7 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 				assert.equal((await origFetch(`${baseUrl()}/oauth/callback?code=c2&state=${reauthState}`)).status, 200)
 			})
 			assert.deepEqual(JSON.parse(db.apps.get(gApp.id).policy), gUpdated.data.app.policy, 'OAuth re-auth preserves app policy')
+			assert.equal(db.apps.get(gApp.id).docs, 'OAuth Google notes', 'OAuth re-auth preserves app docs')
 			db.apps.update(gApp.id, { expiresAt: Date.now() - 1000 })
 			await withMockFetch(async (input, init, origFetch) => {
 				const u = typeof input === 'string' ? input : input.url
@@ -706,6 +707,15 @@ test('get_app and GET /api/apps/:id enforce session-link, audit, shareId isolati
 	assert.equal(sharedAppRes.data.app.id, shareRes.shareId)
 	assert.equal(sharedAppRes.data.app.docs, 'Fulcrum endpoint guide')
 	assert.equal(JSON.stringify(sharedAppRes.data).includes(linkedOwned.id), false, 'get_app on shared app must never leak owner appId')
+	const recipAuditorShared = await req('GET', `/api/apps/${shareRes.shareId}`, { token: recipAdmin.token })
+	assert.equal(recipAuditorShared.status, 200)
+	assert.equal(recipAuditorShared.data.app.id, shareRes.shareId)
+	assert.equal(recipAuditorShared.data.app.docs, 'Fulcrum endpoint guide')
+	assert.equal(JSON.stringify(recipAuditorShared.data).includes(linkedOwned.id), false, 'audit get_app on shareId must never leak owner appId')
+	const recipTools = (await req('POST', '/mcp', { token: recipWorker.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })).data.result.tools
+	const sharedFulcrumTool = recipTools.find(t => t.name === 'fulcrum_api')
+	assert.ok(sharedFulcrumTool.description.includes('hasDocs'))
+	assert.ok(sharedFulcrumTool.description.includes('control({ action: "get_app", appId })'))
 	const auditorShared = await req('GET', `/api/apps/${linkedOwned.id}`, { token: auditor.token })
 	assert.equal(auditorShared.status, 200)
 	assert.equal(auditorShared.data.app.shares?.length, 1)

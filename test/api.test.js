@@ -543,14 +543,15 @@ test('pinned app docs: connect, update, clear, browser connect UI, OAuth carry-o
 		provider: 'uisp',
 		name: 'UISP Docs',
 		baseUrl: 'https://uisp.example.com',
-		docs: 'Initial UISP docs'
+		docs: 'Initial UISP docs </script><script>alert(1)</script>'
 	})).content[0].text)
 	const browserCode = new URL(browserStart.connectUrl).searchParams.get('code')
 	const browserPage = await req('GET', `/apps/connect?code=${encodeURIComponent(browserCode)}`)
 	assert.equal(browserPage.status, 200)
 	assert.ok(browserPage.text.includes('name="docs"'))
+	assert.equal(browserPage.text.includes('</script><script>alert(1)'), false, 'connect-static escapes </script> inside docs init JSON')
 	const browserInit = JSON.parse(browserPage.text.match(/const initData = (\{[^\n]+\})/)[1])
-	assert.equal(browserInit.docs, 'Initial UISP docs')
+	assert.equal(browserInit.docs, 'Initial UISP docs </script><script>alert(1)</script>')
 	const browserSubmit = await req('POST', '/apps/connect', {
 		headers: { 'content-type': 'application/json', origin: baseUrl() },
 		body: { code: browserCode, provider: 'uisp', name: 'UISP Docs', baseUrl: 'https://uisp.example.com', docs: 'Submitted UISP docs', credentials: 'tok_uisp' }
