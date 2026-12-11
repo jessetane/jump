@@ -28,6 +28,7 @@ const CREATE_APPS_SQL = `
 		scopes TEXT,
 		expires_at INTEGER,
 		policy TEXT,
+		docs TEXT,
 		created TEXT NOT NULL,
 		updated TEXT NOT NULL,
 		FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -59,6 +60,7 @@ function format (row) {
 		scopes: row.scopes || null,
 		expiresAt: row.expires_at ?? null,
 		policy: row.policy ?? null,
+		docs: row.docs ?? null,
 		created: row.created,
 		updated: row.updated
 	}
@@ -104,6 +106,10 @@ function initKeys (targetDb = sqlite) {
 
 function init () {
 	sqlite.exec(CREATE_APPS_SQL)
+	const cols = sqlite.prepare("PRAGMA table_info('apps')").all()
+	if (!cols.some(c => c.name === 'docs')) {
+		sqlite.exec('ALTER TABLE apps ADD COLUMN docs TEXT;')
+	}
 	initKeys(sqlite)
 }
 
@@ -119,14 +125,15 @@ function create (opts = {}) {
 		credentials = null,
 		scopes = null,
 		expiresAt = null,
-		policy = null
+		policy = null,
+		docs = null
 	} = opts
 	const encryptedCreds = serializeCredentials(credentials, { id, provider, type })
 	const now = new Date().toISOString()
 	sqlite.prepare(`
-		INSERT INTO apps (id, user_id, provider, type, name, account, base_url, credentials, scopes, expires_at, policy, created, updated)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`).run(id, userId, provider, type, name, account, baseUrl, encryptedCreds, scopes, expiresAt, serializePolicy(policy), now, now)
+		INSERT INTO apps (id, user_id, provider, type, name, account, base_url, credentials, scopes, expires_at, policy, docs, created, updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`).run(id, userId, provider, type, name, account, baseUrl, encryptedCreds, scopes, expiresAt, serializePolicy(policy), docs, now, now)
 	return get(id)
 }
 
@@ -179,6 +186,10 @@ function update (id, opts = {}) {
 	if (opts.policy !== undefined) {
 		sets.push('policy = ?')
 		params.push(serializePolicy(opts.policy))
+	}
+	if (opts.docs !== undefined) {
+		sets.push('docs = ?')
+		params.push(opts.docs)
 	}
 	sets.push('updated = ?')
 	params.push(new Date().toISOString(), id)

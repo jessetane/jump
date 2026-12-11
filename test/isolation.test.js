@@ -19,7 +19,7 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 	const workerControl = workerToolList.find(t => t.name === 'control')
 	assert.ok(adminControl.inputSchema.properties.action.enum.includes('update_app'))
 	assert.ok(adminControl.inputSchema.properties.action.enum.includes('list_logs'))
-	assert.deepEqual(workerControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'update_session', 'revoke_session', 'list_logs'])
+	assert.deepEqual(workerControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'update_session', 'revoke_session', 'list_logs', 'get_app'])
 	assert.equal(workerControl.inputSchema.properties.capabilities, undefined)
 	const workerListed = JSON.parse((await mcp(worker.token, 'control', { action: 'list_sessions' })).content[0].text).sessions
 	assert.deepEqual(workerListed.map(s => s.id), [worker.id])
@@ -44,7 +44,7 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 	const auditor = db.sessions.create({ userId: user.id, capabilities: ['audit'] })
 	const auditTools = (await req('POST', '/mcp', { token: auditor.token, body: { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} } })).data.result.tools
 	const auditControl = auditTools.find(t => t.name === 'control')
-	assert.deepEqual(auditControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'update_session', 'revoke_session', 'list_logs', 'list_apps'])
+	assert.deepEqual(auditControl.inputSchema.properties.action.enum, ['whoami', 'list_sessions', 'get_session', 'create_session', 'update_session', 'revoke_session', 'list_logs', 'get_app', 'list_apps'])
 	assert.deepEqual(auditControl.inputSchema.properties.capabilities.items.enum, ['audit'])
 	assert.ok(JSON.parse((await mcp(auditor.token, 'control', { action: 'list_sessions' })).content[0].text).sessions.some(s => s.id === admin.id))
 	assert.equal((await mcp(auditor.token, 'control', { action: 'get_session', sessionId: admin.id })).isError, undefined)
@@ -584,7 +584,8 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 			action: 'connect_app',
 			provider: 'google',
 			name: 'Policy Google',
-			policy: oauthPolicy
+			policy: oauthPolicy,
+			docs: 'OAuth Google notes'
 		})).content[0].text)
 		const consentRes = await req('POST', '/providers/google/consent', {
 			headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -602,6 +603,7 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		})
 		const gApp = db.apps.listByUserId(owner.user.id).find(a => a.name === 'Policy Google')
 		assert.deepEqual(JSON.parse(gApp.policy), oauthPolicy, 'OAuth connect_app carries app policy through state and callback')
+		assert.equal(gApp.docs, 'OAuth Google notes', 'OAuth connect_app carries app docs through state and callback')
 		const gUpdated = await req('PATCH', `/api/apps/${gApp.id}`, { token: owner.session.token, body: { policy: [{ action: 'allow', methods: ['GET'], origin: 'https://www.googleapis.com', path: '/calendar/**' }] } })
 		assert.equal(gUpdated.status, 200, 'update_app allows changing policy on OAuth apps')
 		assert.equal(gUpdated.data.app.policy[0].path, '/calendar/**')
@@ -644,4 +646,65 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		assert.equal('sharePolicy' in clearedShareSession.apps[0], false)
 		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/charges', method: 'GET' })).isError, undefined, 'Clearing share policy lifts share block immediately while app and link allow')
 	})
+})
+
+test('get_app and GET /api/apps/:id enforce session-link, audit, shareId isolation, and cross-tenant boundaries for pinned docs', async () => {
+	const owner = createTestSession({ account: 'get-app-owner@example.com', capabilities: ['admin'], withApp: false })
+	const linkedOwned = JSON.parse((await mcp(owner.session.token, 'control', {
+		action: 'connect_app',
+		provider: 'fulcrum',
+		name: 'Fulcrum Prod',
+		baseUrl: 'https://api.fulcrumapp.com',
+		credentials: 'fulcrum_key',
+		docs: 'Fulcrum endpoint guide'
+	})).content[0].text).app
+	const unlinkedOwned = JSON.parse((await mcp(owner.session.token, 'control', {
+		action: 'connect_app',
+		provider: 'uisp',
+		name: 'UISP Secret',
+		baseUrl: 'https://uisp.example.com',
+		credentials: 'uisp_key',
+		docs: 'Unlinked UISP guide',
+		link: false
+	})).content[0].text).app
+	const worker = JSON.parse((await mcp(owner.session.token, 'control', {
+		action: 'create_session',
+		name: 'Docs Worker',
+		linkAppIds: [linkedOwned.id]
+	})).content[0].text).session
+	const auditor = JSON.parse((await mcp(owner.session.token, 'control', {
+		action: 'create_session',
+		name: 'Docs Auditor',
+		capabilities: ['audit']
+	})).content[0].text).session
+	const workerOwned = JSON.parse((await mcp(worker.token, 'control', { action: 'get_app', appId: linkedOwned.id })).content[0].text).app
+	assert.equal(workerOwned.docs, 'Fulcrum endpoint guide')
+	assert.equal(workerOwned.hasDocs, true)
+	const workerDenied = await mcp(worker.token, 'control', { action: 'get_app', appId: unlinkedOwned.id })
+	assert.equal(workerDenied.isError, true)
+	assert.match(workerDenied.content[0].text, /requires audit capability/)
+	assert.equal((await req('GET', `/api/apps/${unlinkedOwned.id}`, { token: worker.token })).status, 403)
+	const auditorUnlinked = await req('GET', `/api/apps/${unlinkedOwned.id}`, { token: auditor.token })
+	assert.equal(auditorUnlinked.status, 200)
+	assert.equal(auditorUnlinked.data.app.docs, 'Unlinked UISP guide')
+	const shareRes = JSON.parse((await mcp(owner.session.token, 'control', {
+		action: 'share_app',
+		appId: linkedOwned.id,
+		account: 'get-app-recip@example.com'
+	})).content[0].text)
+	const recipUser = db.logins.resolveUser('google', 'get-app-recip@example.com', { allowUnscoped: true })
+	const recipAdmin = db.sessions.create({ userId: recipUser.id, capabilities: ['admin'] })
+	const recipWorker = JSON.parse((await mcp(recipAdmin.token, 'control', {
+		action: 'create_session',
+		name: 'Recip Worker',
+		linkAppIds: [shareRes.shareId]
+	})).content[0].text).session
+	const sharedAppRes = await req('GET', `/api/apps/${shareRes.shareId}`, { token: recipWorker.token })
+	assert.equal(sharedAppRes.status, 200)
+	assert.equal(sharedAppRes.data.app.id, shareRes.shareId)
+	assert.equal(sharedAppRes.data.app.docs, 'Fulcrum endpoint guide')
+	assert.equal(JSON.stringify(sharedAppRes.data).includes(linkedOwned.id), false, 'get_app on shared app must never leak owner appId')
+	const leakAttempt = await req('GET', `/api/apps/${linkedOwned.id}`, { token: recipWorker.token })
+	assert.equal(leakAttempt.status, 404)
+	assert.equal((await req('GET', `/api/apps/${unlinkedOwned.id}`, { token: recipAdmin.token })).status, 404)
 })

@@ -130,8 +130,9 @@ export JUMP_TOKEN="<token>"
 	* `update_session` - Rename a session, update `capabilities`, or rotate its token.
 	* `revoke_session` - Revoke the current session, a specific session, or `allOthers`.
 	* `list_apps` - List connected and shared apps.
-	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy and `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`).
-	* `update_app` - Update an app's name, `baseUrl`, static credentials, or policy.
+	* `get_app` - Get an app (including pinned `docs`) if linked to the current session, or any owned/shared app with `audit`.
+	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy, pinned `docs`, and `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`).
+	* `update_app` - Update an app's name, `baseUrl`, static credentials, policy, or pinned `docs`.
 	* `disconnect_app` - Remove an app (and revoke its upstream OAuth token).
 	* `share_app` - Share an owned app with another user under an optional ceiling policy.
 	* `unshare_app` - Revoke an app share from a user.
@@ -181,6 +182,7 @@ DELETE /api/sessions/:id                        # revoke session
 
 # Apps, Links & Shares
 GET    /api/apps                                # list connected apps (audit)
+GET    /api/apps/:id                            # get app and pinned docs (linked or audit)
 POST   /api/apps                                # connect app (admin)
 PATCH  /api/apps/:id                            # update app (admin)
 DELETE /api/apps/:id                            # disconnect app (admin)

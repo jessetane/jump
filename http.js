@@ -120,6 +120,10 @@ const restResources = Object.assign(Object.create(null), {
 		},
 		item: {
 			idKey: 'appId',
+			GET (req, res, { token, query, id }) {
+				assertKeys(query, [])
+				sendJson(res, api.apps.get(token, { appId: id }))
+			},
 			PATCH (req, res, { token, body, id }) {
 				sendJson(res, api.apps.update(token, { ...body, appId: id }))
 			},

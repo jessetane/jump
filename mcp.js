@@ -30,10 +30,11 @@ const CONTROL_ACTIONS = Object.assign(Object.create(null), {
 	update_session: { cap: null, handle: api.auth.updateSession, props: ['sessionId', 'name', 'capabilities', 'rotateToken'] },
 	revoke_session: { cap: null, handle: api.auth.revokeSession, props: ['sessionId', 'allOthers'] },
 	list_logs: { cap: null, handle: api.proxy.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
+	get_app: { cap: null, handle: api.apps.get, props: ['appId'] },
 	list_apps: { cap: 'audit', handle: api.apps.list, props: [] },
-	connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'link'] },
+	connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'docs', 'link'] },
 	disconnect_app: { cap: 'admin', handle: api.apps.disconnect, props: ['appId', 'revoke'] },
-	update_app: { cap: 'admin', handle: api.apps.update, props: ['appId', 'name', 'baseUrl', 'credentials', 'policy'] },
+	update_app: { cap: 'admin', handle: api.apps.update, props: ['appId', 'name', 'baseUrl', 'credentials', 'policy', 'docs'] },
 	share_app: { cap: 'admin', handle: api.apps.share, props: ['appId', 'account', 'provider', 'policy'] },
 	unshare_app: { cap: 'admin', handle: api.apps.unshare, props: ['appId', 'account', 'provider'] },
 	link_app: { cap: 'admin', handle: api.apps.link, props: ['sessionId', 'appId', 'policy'] },
@@ -109,7 +110,7 @@ function buildControlTool (session) {
 		+ (providerGuides.length > 0 ? ` Unqualified names support read & write unless noted — ${providerGuides.join('; ')}.` : '')
 	const allProps = {
 		sessionId: { type: 'string', description: 'Target session token ID.' },
-		appId: { type: 'string', description: isAdmin ? 'Target upstream app token ID (for connect_app to re-authenticate OAuth or rotate static credentials via browser, plus update_app, disconnect_app, share_app, unshare_app, link_app, unlink_app, list_logs).' : 'Target upstream app token ID (for list_logs).' },
+		appId: { type: 'string', description: isAdmin ? 'Target upstream app token ID (for get_app, connect_app to re-authenticate OAuth or rotate static credentials via browser, plus update_app, disconnect_app, share_app, unshare_app, link_app, unlink_app, list_logs).' : 'Target upstream app token ID (for get_app and list_logs).' },
 		linkAppIds: {
 			type: 'array',
 			items: { type: 'string' },
@@ -135,6 +136,7 @@ function buildControlTool (session) {
 		type: { type: 'string', enum: ['oauth', 'static'], description: 'Optional auth type for connect_app. Defaults to "oauth" for built-in OAuth providers (when credentials are omitted) and "static" otherwise; set "static" to connect a static key or launch the browser credential form for an OAuth or unspecified provider.' },
 		services: { type: 'array', items: { type: 'string' }, description: servicesDesc },
 		policy: POLICY_SCHEMA,
+		docs: { type: ['string', 'null'], description: 'Optional API documentation or endpoint cheat-sheet (e.g. Markdown or OpenAPI summary, max 256 KB) pinned to this app for agents; pass null to clear.' },
 		capabilities: {
 			type: ['array', 'null'],
 			items: { type: 'string', enum: grantableCaps },
@@ -178,8 +180,9 @@ function buildControlTool (session) {
 function buildProviderTool (providerName, providerLinks = [], { base = '' } = {}) {
 	const provider = getProvider(providerName)
 	const id = provider.id
-	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true })
+	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true, includeDocs: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
+	const docsHint = providerLinks.some(l => l.app?.docs) ? ' Call control({ action: "get_app", appId }) to read pinned API docs.' : ''
 	const multi = providerLinks.length > 1
 	const extra = `${multi ? ' and X-Upstream-App: <id>' : ''} (mint via control create_session)`
 	const httpHint = base
@@ -187,7 +190,7 @@ function buildProviderTool (providerName, providerLinks = [], { base = '' } = {}
 		: ''
 	return {
 		name: `${id}_api`,
-		description: `${provider.toolDescription()}${appsHint}${httpHint}`,
+		description: `${provider.toolDescription()}${appsHint}${docsHint}${httpHint}`,
 		inputSchema: {
 			type: 'object',
 			properties: {

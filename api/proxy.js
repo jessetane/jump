@@ -35,7 +35,7 @@ const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'
 const PROXY_REQUEST_KEYS = ['provider', 'url', 'method', 'body', 'headers', 'app']
 const STREAM_EXTRA_STRIPPED_HEADERS = new Set(['x-api-key', 'x-upstream-app'])
 
-function formatLinkedApps (providerLinks, provider, { includeBaseUrl = false } = {}) {
+function formatLinkedApps (providerLinks, provider, { includeBaseUrl = false, includeDocs = false } = {}) {
 	return providerLinks.map(l => {
 		const name = l.app?.name || ''
 		const acc = l.app?.account || ''
@@ -46,6 +46,7 @@ function formatLinkedApps (providerLinks, provider, { includeBaseUrl = false } =
 		if (id && label !== id) meta.push(`id=${id}`)
 		const base = includeBaseUrl ? (l.app?.baseUrl || provider.baseUrl) : null
 		if (base) meta.push(base)
+		if (includeDocs && l.app?.docs) meta.push('hasDocs')
 		return meta.length > 0 ? `${label} [${meta.join(', ')}]` : label
 	}).filter(Boolean)
 }

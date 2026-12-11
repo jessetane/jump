@@ -482,3 +482,102 @@ test('getBaseUrl / getClientIp fail-closed proxy trust, OAuth rate limiting, and
 		for (const suffix of ['', '-wal', '-shm', '.key']) fs.rmSync(`${subDbPath}${suffix}`, { force: true })
 	}
 })
+
+test('pinned app docs: connect, update, clear, browser connect UI, OAuth carry-over, lazy tools/list hint, and legacy DB migration', async () => {
+	const { session: adminSess, app: oauthApp } = createTestSession({ account: 'docs-admin@example.com', capabilities: ['admin'] })
+	const docText = '# Squarespace DNS\n- `GET /api/account/1/domains/{id}/custom-record-set`'
+	const created = JSON.parse((await mcp(adminSess.token, 'control', {
+		action: 'connect_app',
+		provider: 'squarespace',
+		name: 'Squarespace DNS',
+		baseUrl: 'https://account.squarespace.com',
+		credentials: { headers: { cookie: 'member-session=secret' } },
+		docs: `  ${docText}\n  `
+	})).content[0].text).app
+	assert.equal(created.hasDocs, true)
+	assert.equal('docs' in created, false, 'connect_app omits full docs body')
+	const listed = JSON.parse((await mcp(adminSess.token, 'control', { action: 'list_apps' })).content[0].text).apps
+	const listedSq = listed.find(a => a.id === created.id)
+	assert.equal(listedSq.hasDocs, true)
+	assert.equal('docs' in listedSq, false, 'list_apps omits full docs body')
+	const whoamiRes = await req('GET', '/api/whoami', { token: adminSess.token })
+	const whoamiSq = whoamiRes.data.session.apps.find(a => a.id === created.id)
+	assert.equal(whoamiSq.hasDocs, true)
+	assert.equal('docs' in whoamiSq, false, 'whoami omits full docs body')
+	const toolsWithDocs = (await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 101, method: 'tools/list', params: {} } })).data.result.tools
+	const sqTool = toolsWithDocs.find(t => t.name === 'squarespace_api')
+	assert.equal(sqTool.description, `Make HTTP requests to Squarespace APIs. Automatically attaches the configured Squarespace credentials. Linked apps: Squarespace DNS [id=${created.id}, https://account.squarespace.com, hasDocs]. Call control({ action: "get_app", appId }) to read pinned API docs. Direct HTTP (code mode): ${baseUrl()}/api/squarespace/<url> with Authorization: Bearer <token> (mint via control create_session).`)
+	const googleToolNoDocs = toolsWithDocs.find(t => t.name === 'google_api')
+	assert.equal(googleToolNoDocs.description.includes('hasDocs'), false)
+	assert.equal(googleToolNoDocs.description.includes('pinned API docs'), false)
+	const fetchedMcp = JSON.parse((await mcp(adminSess.token, 'control', { action: 'get_app', appId: created.id })).content[0].text).app
+	assert.equal(fetchedMcp.docs, docText)
+	const fetchedRest = await req('GET', `/api/apps/${created.id}`, { token: adminSess.token })
+	assert.equal(fetchedRest.status, 200)
+	assert.equal(fetchedRest.data.app.docs, docText)
+	assert.equal((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: created.id, docs: 'nope' })).isError, true)
+	assert.equal((await req('PATCH', `/api/apps/${created.id}`, { token: adminSess.token, body: { docs: 123 } })).status, 400)
+	assert.equal((await req('PATCH', `/api/apps/${created.id}`, { token: adminSess.token, body: { docs: 'x'.repeat(256 * 1024 + 1) } })).status, 400)
+	const updatedRest = await req('PATCH', `/api/apps/${created.id}`, { token: adminSess.token, body: { docs: '# Updated\n`POST /dns`' } })
+	assert.equal(updatedRest.status, 200)
+	assert.equal(updatedRest.data.app.hasDocs, true)
+	assert.equal((await req('GET', `/api/apps/${created.id}`, { token: adminSess.token })).data.app.docs, '# Updated\n`POST /dns`')
+	const oauthUpdated = await req('PATCH', `/api/apps/${oauthApp.id}`, { token: adminSess.token, body: { docs: 'Custom OAuth notes' } })
+	assert.equal(oauthUpdated.status, 200)
+	assert.equal((await req('GET', `/api/apps/${oauthApp.id}`, { token: adminSess.token })).data.app.docs, 'Custom OAuth notes')
+	const clearedDocs = JSON.parse((await mcp(adminSess.token, 'control', { action: 'update_app', appId: created.id, docs: '   ' })).content[0].text).app
+	assert.equal('hasDocs' in clearedDocs, false)
+	assert.equal((await req('GET', `/api/apps/${created.id}`, { token: adminSess.token })).data.app.docs, null)
+	const toolsAfterClear = (await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 102, method: 'tools/list', params: {} } })).data.result.tools
+	assert.equal(toolsAfterClear.find(t => t.name === 'squarespace_api').description.includes('hasDocs'), false)
+	const browserStart = JSON.parse((await mcp(adminSess.token, 'control', {
+		action: 'connect_app',
+		provider: 'uisp',
+		name: 'UISP Docs',
+		baseUrl: 'https://uisp.example.com',
+		docs: 'Initial UISP docs'
+	})).content[0].text)
+	const browserCode = new URL(browserStart.connectUrl).searchParams.get('code')
+	const browserPage = await req('GET', `/apps/connect?code=${encodeURIComponent(browserCode)}`)
+	assert.equal(browserPage.status, 200)
+	assert.ok(browserPage.text.includes('name="docs"'))
+	const browserInit = JSON.parse(browserPage.text.match(/const initData = (\{[^\n]+\})/)[1])
+	assert.equal(browserInit.docs, 'Initial UISP docs')
+	const browserSubmit = await req('POST', '/apps/connect', {
+		headers: { 'content-type': 'application/json', origin: baseUrl() },
+		body: { code: browserCode, provider: 'uisp', name: 'UISP Docs', baseUrl: 'https://uisp.example.com', docs: 'Submitted UISP docs', credentials: 'tok_uisp' }
+	})
+	assert.equal(browserSubmit.status, 200)
+	const browserAppId = browserSubmit.data.appId
+	assert.equal((await req('GET', `/api/apps/${browserAppId}`, { token: adminSess.token })).data.app.docs, 'Submitted UISP docs')
+	const rotateStart = JSON.parse((await mcp(adminSess.token, 'control', { action: 'connect_app', appId: browserAppId })).content[0].text)
+	const rotateCode = new URL(rotateStart.connectUrl).searchParams.get('code')
+	const rotateInit = JSON.parse((await req('GET', `/apps/connect?code=${encodeURIComponent(rotateCode)}`)).text.match(/const initData = (\{[^\n]+\})/)[1])
+	assert.equal(rotateInit.docs, 'Submitted UISP docs')
+	assert.equal((await req('POST', '/apps/connect', {
+		headers: { 'content-type': 'application/json', origin: baseUrl() },
+		body: { code: rotateCode, provider: 'uisp', name: 'UISP Docs', baseUrl: 'https://uisp.example.com', credentials: 'tok_uisp_2' }
+	})).status, 200)
+	assert.equal((await req('GET', `/api/apps/${browserAppId}`, { token: adminSess.token })).data.app.docs, 'Submitted UISP docs', 'Omitting docs on rotation preserves existing docs')
+	const legacyDbPath = path.join(os.tmpdir(), `jump-legacy-apps-${process.pid}.db`)
+	try {
+		const { DatabaseSync } = await import('node:sqlite')
+		const legacyDb = new DatabaseSync(legacyDbPath)
+		legacyDb.exec(`
+			CREATE TABLE users (id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL);
+			CREATE TABLE apps (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, provider TEXT NOT NULL, type TEXT NOT NULL, name TEXT, account TEXT, base_url TEXT, credentials TEXT, scopes TEXT, expires_at INTEGER, policy TEXT, created TEXT NOT NULL, updated TEXT NOT NULL);
+		`)
+		legacyDb.close()
+		const migrateRun = spawnSync(process.execPath, ['--input-type=module', '-e', "import './db/index.js';"], {
+			cwd: path.join(dirname, '..'),
+			env: { ...process.env, DB_PATH: legacyDbPath },
+			encoding: 'utf8'
+		})
+		assert.equal(migrateRun.status, 0, migrateRun.stderr)
+		const migratedDb = new DatabaseSync(legacyDbPath)
+		assert.equal(migratedDb.prepare("PRAGMA table_info('apps')").all().some(c => c.name === 'docs'), true)
+		migratedDb.close()
+	} finally {
+		for (const suffix of ['', '-wal', '-shm', '.key']) fs.rmSync(`${legacyDbPath}${suffix}`, { force: true })
+	}
+})

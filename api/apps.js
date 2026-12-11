@@ -8,6 +8,7 @@ import { HOP_BY_HOP_HEADERS, assertKeys, hasCapability, httpError, isPlainObject
 
 export {
 	list,
+	get,
 	connect,
 	disconnect,
 	update,
@@ -22,7 +23,8 @@ export {
 	completeConnect
 }
 
-const STATIC_CONNECT_KEYS = ['code', 'provider', 'name', 'baseUrl', 'credentials', 'link']
+const STATIC_CONNECT_KEYS = ['code', 'provider', 'name', 'baseUrl', 'credentials', 'docs', 'link']
+const MAX_APP_DOCS_BYTES = 256 * 1024
 const ALLOWED_CREDENTIAL_KEYS = new Set(['bearer', 'basic', 'headers', 'query'])
 const DISALLOWED_CREDENTIAL_HEADERS = new Set([
 	...HOP_BY_HOP_HEADERS,
@@ -226,14 +228,23 @@ function requireShareTarget (token, opts = {}, allowedKeys = ['appId', 'account'
 	return { session, targetApp, cleanAccount, cleanProvider }
 }
 
-function list (token, opts = {}) {
-	const session = common.requireCapability(token, 'audit')
-	assertKeys(opts, [])
-	const ownedApps = db.apps.listByUserId(session.userId)
-	const sharedApps = db.shares.listByUserId(session.userId)
-	const ownedShares = db.shares.listByOwnerId(session.userId)
+function normalizeDocs (raw) {
+	if (raw === undefined) return undefined
+	if (raw === null) return null
+	if (typeof raw !== 'string') {
+		throw httpError(400, 'docs must be a string or null')
+	}
+	const trimmed = raw.trim()
+	if (!trimmed) return null
+	if (Buffer.byteLength(trimmed, 'utf8') > MAX_APP_DOCS_BYTES) {
+		throw httpError(400, 'docs must be at most 256 KB')
+	}
+	return trimmed
+}
+
+function buildSharesByAppId (userId) {
 	const sharesByAppId = new Map()
-	for (const s of ownedShares) {
+	for (const s of db.shares.listByOwnerId(userId)) {
 		if (!sharesByAppId.has(s.appId)) sharesByAppId.set(s.appId, [])
 		sharesByAppId.get(s.appId).push({
 			userId: s.userId,
@@ -242,6 +253,15 @@ function list (token, opts = {}) {
 			policy: parsePolicy(s.policy)
 		})
 	}
+	return sharesByAppId
+}
+
+function list (token, opts = {}) {
+	const session = common.requireCapability(token, 'audit')
+	assertKeys(opts, [])
+	const ownedApps = db.apps.listByUserId(session.userId)
+	const sharedApps = db.shares.listByUserId(session.userId)
+	const sharesByAppId = buildSharesByAppId(session.userId)
 	const apps = [
 		...ownedApps.map(a => formatApp(a, { sharesByAppId })),
 		...sharedApps.map(s => formatApp(s))
@@ -249,14 +269,42 @@ function list (token, opts = {}) {
 	return { apps }
 }
 
+function get (token, opts = {}) {
+	const session = common.requireSession(token)
+	assertKeys(opts, ['appId'])
+	const appId = requireNonEmptyString(opts.appId, 'appId')
+	if (hasCapability(session, 'audit')) {
+		const targetApp = common.requireApp(session.userId, appId)
+		const sharesByAppId = targetApp.type === 'share' ? undefined : buildSharesByAppId(session.userId)
+		return {
+			app: {
+				...formatApp(targetApp, { sharesByAppId }),
+				docs: targetApp.docs ?? null
+			}
+		}
+	}
+	const link = db.links.listBySessionId(session.id).find(l => l.targetId === appId)
+	if (!link) {
+		common.requireApp(session.userId, appId)
+		throw httpError(403, 'Access denied: requires audit capability')
+	}
+	return {
+		app: {
+			...common.formatLinkApp(link),
+			docs: link.app.docs ?? null
+		}
+	}
+}
+
 function connect (token, opts = {}, appUrl) {
 	const session = common.requireCapability(token, 'admin')
-	assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'link'])
-	let { provider, type, name, credentials, baseUrl, appId, services, policy, link } = opts
+	assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'docs', 'link'])
+	let { provider, type, name, credentials, baseUrl, appId, services, policy, docs, link } = opts
 	provider = provider === undefined || provider === null ? null : requireValidProviderId(provider)
 	let appType = requireAppType(type)
 	const cleanName = optionalString(name, 'name')
 	const appPolicy = policy !== undefined ? common.parseValidPolicy(policy) : null
+	const appDocs = docs !== undefined ? normalizeDocs(docs) : null
 	const shouldLink = requireBoolean(link, 'link', true)
 	let existingApp = null
 	if (appId !== undefined) {
@@ -268,8 +316,8 @@ function connect (token, opts = {}, appUrl) {
 		if (appType && appType !== existingApp.type) {
 			throw httpError(400, `App ${appId} has type "${existingApp.type}", not "${appType}"`)
 		}
-		if (name !== undefined || credentials !== undefined || baseUrl !== undefined || policy !== undefined) {
-			throw httpError(400, 'Cannot pass name, credentials, baseUrl, or policy with appId in connect_app; use update_app instead')
+		if (name !== undefined || credentials !== undefined || baseUrl !== undefined || policy !== undefined || docs !== undefined) {
+			throw httpError(400, 'Cannot pass name, credentials, baseUrl, policy, or docs with appId in connect_app; use update_app instead')
 		}
 		if (link !== undefined) {
 			throw httpError(400, 'Cannot pass link with appId in connect_app')
@@ -316,6 +364,7 @@ function connect (token, opts = {}, appUrl) {
 			name: cleanName,
 			services: resolvedServices,
 			policy: appPolicy,
+			docs: appDocs,
 			...(!appId && { link: shouldLink }),
 			ttl: 10 * 60 * 1000
 		})
@@ -338,6 +387,7 @@ function connect (token, opts = {}, appUrl) {
 			name: existingApp ? existingApp.name : cleanName,
 			baseUrl: existingApp ? (existingApp.baseUrl || null) : validatedBase,
 			policy: appPolicy,
+			docs: existingApp ? (existingApp.docs ?? null) : appDocs,
 			...(!appId && { link: shouldLink }),
 			ttl: 10 * 60 * 1000
 		})
@@ -362,7 +412,8 @@ function connect (token, opts = {}, appUrl) {
 			name: cleanName || providerDef.name,
 			baseUrl: resolvedBaseUrl,
 			credentials: normalizedAuth,
-			policy: appPolicy
+			policy: appPolicy,
+			docs: appDocs
 		}
 	})
 	return {
@@ -399,11 +450,11 @@ async function disconnect (token, opts = {}) {
 
 function update (token, opts = {}) {
 	const session = common.requireCapability(token, 'admin')
-	assertKeys(opts, ['appId', 'name', 'baseUrl', 'credentials', 'policy'])
-	const { appId, name, baseUrl, credentials, policy } = opts
+	assertKeys(opts, ['appId', 'name', 'baseUrl', 'credentials', 'policy', 'docs'])
+	const { appId, name, baseUrl, credentials, policy, docs } = opts
 	const targetApp = common.requireApp(session.userId, appId, { allowShare: false })
-	if (name === undefined && baseUrl === undefined && credentials === undefined && policy === undefined) {
-		throw httpError(400, 'At least one of name, baseUrl, credentials, or policy is required')
+	if (name === undefined && baseUrl === undefined && credentials === undefined && policy === undefined && docs === undefined) {
+		throw httpError(400, 'At least one of name, baseUrl, credentials, policy, or docs is required')
 	}
 	if ((baseUrl !== undefined || credentials !== undefined) && targetApp.type !== 'static') {
 		throw httpError(400, 'baseUrl and credentials can only be updated on static apps')
@@ -413,11 +464,14 @@ function update (token, opts = {}) {
 	const normalizedBaseUrl = baseUrl !== undefined ? requireValidBaseUrl(baseUrl) : undefined
 	const hasPolicy = policy !== undefined
 	const nextPolicy = hasPolicy ? common.parseValidPolicy(policy) : undefined
+	const hasDocs = docs !== undefined
+	const nextDocs = hasDocs ? normalizeDocs(docs) : undefined
 	const updated = db.apps.update(targetApp.id, {
 		...(cleanName !== undefined && { name: cleanName }),
 		...(normalizedBaseUrl !== undefined && { baseUrl: normalizedBaseUrl }),
 		...(normalizedAuth !== undefined && { credentials: normalizedAuth }),
-		...(hasPolicy && { policy: nextPolicy })
+		...(hasPolicy && { policy: nextPolicy }),
+		...(hasDocs && { docs: nextDocs })
 	})
 	return {
 		updated: true,
@@ -541,12 +595,14 @@ function getStaticConnectInit (code = '') {
 	const { setup, existingApp } = ctx
 	const providerId = existingApp ? existingApp.provider : (setup.provider || '')
 	const providerDef = providerId ? getProvider(providerId) : null
+	const docs = existingApp ? (existingApp.docs || '') : (setup.docs || '')
 	return {
 		code,
 		updateMode: Boolean(existingApp),
 		provider: providerId,
 		name: existingApp ? (existingApp.name || '') : (setup.name || ''),
 		baseUrl: existingApp ? (existingApp.baseUrl || providerDef?.baseUrl || '') : (setup.baseUrl || providerDef?.baseUrl || ''),
+		...(docs ? { docs } : {}),
 		...connectLinkInit(ctx)
 	}
 }
@@ -574,7 +630,8 @@ function validateStaticSubmission (body, setup, existingApp) {
 		: (existingApp?.baseUrl || setup.baseUrl || providerDef?.baseUrl || null)
 	const credentials = normalizeCredentials(body.credentials)
 	const baseUrl = requireValidBaseUrl(rawBaseUrl)
-	return { providerDef, cleanName, credentials, baseUrl, link: shouldLink }
+	const docs = body.docs !== undefined ? normalizeDocs(body.docs) : undefined
+	return { providerDef, cleanName, credentials, baseUrl, docs, link: shouldLink }
 }
 
 function submitStaticConnect (body = {}) {
@@ -588,7 +645,7 @@ function submitStaticConnect (body = {}) {
 		appType: 'static',
 		consume: true
 	}, ctx => ({ ...ctx, validated: validateStaticSubmission(body, ctx.setup, ctx.existingApp) }))
-	const { providerDef, cleanName, credentials, baseUrl, link: shouldLink } = validated
+	const { providerDef, cleanName, credentials, baseUrl, docs, link: shouldLink } = validated
 	const isUpdate = Boolean(target)
 	const appName = isUpdate
 		? (cleanName !== undefined ? (cleanName || providerDef.name) : (target.name || providerDef.name))
@@ -597,7 +654,7 @@ function submitStaticConnect (body = {}) {
 		session: activeSession,
 		existingApp: target,
 		shouldLink,
-		updateData: { name: appName, baseUrl, credentials },
+		updateData: { name: appName, baseUrl, credentials, ...(docs !== undefined && { docs }) },
 		createData: {
 			userId: activeSession.userId,
 			provider: providerDef.id,
@@ -605,7 +662,8 @@ function submitStaticConnect (body = {}) {
 			name: appName,
 			baseUrl,
 			credentials,
-			policy: setup.policy ?? null
+			policy: setup.policy ?? null,
+			docs: docs !== undefined ? docs : (setup.docs ?? null)
 		}
 	})
 	return {
@@ -720,6 +778,7 @@ function submitProviderConsent ({ providerName, code = null, reauthAppId: submit
 			setupStateId: setup.id,
 			name,
 			policy: setup.policy ?? null,
+			docs: setup.docs ?? null,
 			...(!reauthAppId && { link: shouldLink }),
 			ip
 		},
@@ -787,7 +846,8 @@ function completeConnect ({ provider, oauthState, exchanged }) {
 			expiresAt,
 			scopes: scopes || null,
 			...(normalizedBaseUrl && { baseUrl: normalizedBaseUrl }),
-			policy: oauthState.policy ?? null
+			policy: oauthState.policy ?? null,
+			docs: oauthState.docs ?? null
 		}
 	})
 	return {
