@@ -109,16 +109,21 @@ function listByUserId (userId, opts = {}) {
 	return sqlite.prepare(query).all(...params).map(format)
 }
 
-function listByOwnerId (ownerUserId) {
+function listByOwnerId (ownerUserId, opts = {}) {
 	if (!ownerUserId) return []
-	const rows = sqlite.prepare(`
+	let query = `
 		SELECT ${SHARE_APP_SELECT}
 		FROM shares
 		${SHARE_APP_JOIN}
 		WHERE app.user_id = ?
-		ORDER BY shares.created ASC, shares.rowid ASC
-	`).all(ownerUserId)
-	return rows.map(format)
+	`
+	const params = [ownerUserId]
+	if (opts.appId) {
+		query += ' AND shares.app_id = ?'
+		params.push(opts.appId)
+	}
+	query += ' ORDER BY shares.created ASC, shares.rowid ASC'
+	return sqlite.prepare(query).all(...params).map(format)
 }
 
 function claimPending ({ userId, provider, account, allowUnscoped = false }) {

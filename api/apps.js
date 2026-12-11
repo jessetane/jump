@@ -242,9 +242,9 @@ function normalizeDocs (raw) {
 	return trimmed
 }
 
-function buildSharesByAppId (userId) {
+function buildSharesByAppId (userId, appId) {
 	const sharesByAppId = new Map()
-	for (const s of db.shares.listByOwnerId(userId)) {
+	for (const s of db.shares.listByOwnerId(userId, appId ? { appId } : {})) {
 		if (!sharesByAppId.has(s.appId)) sharesByAppId.set(s.appId, [])
 		sharesByAppId.get(s.appId).push({
 			userId: s.userId,
@@ -275,7 +275,7 @@ function get (token, opts = {}) {
 	const appId = requireNonEmptyString(opts.appId, 'appId')
 	if (hasCapability(session, 'audit')) {
 		const targetApp = common.requireApp(session.userId, appId)
-		const sharesByAppId = targetApp.type === 'share' ? undefined : buildSharesByAppId(session.userId)
+		const sharesByAppId = targetApp.type === 'share' ? undefined : buildSharesByAppId(session.userId, targetApp.id)
 		const docs = targetApp.type === 'share'
 			? (targetApp.hasDocs ? (db.apps.get(targetApp.appId)?.docs ?? null) : null)
 			: (targetApp.docs ?? null)
