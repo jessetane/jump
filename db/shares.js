@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sqlite } from './index.js'
+import { hasDocsSql } from './apps.js'
 import { userAccountSql } from './users.js'
 import { serializePolicy } from '../policy.js'
 import { httpError } from '../util.js'
@@ -43,7 +44,7 @@ const SHARE_APP_SELECT = `
 	app.scopes AS app_scopes,
 	app.expires_at AS app_expires_at,
 	app.policy AS app_policy,
-	app.docs AS app_docs,
+	${hasDocsSql('app.docs')} AS app_has_docs,
 	${userAccountSql('app.user_id')} AS shared_by_account
 `
 
@@ -66,7 +67,7 @@ function format (row) {
 		scopes: row.app_scopes || null,
 		expiresAt: row.app_expires_at ?? null,
 		appPolicy: row.app_policy ?? null,
-		docs: row.app_docs ?? null,
+		hasDocs: Boolean(row.app_has_docs),
 		account: row.account,
 		authProvider: row.auth_provider || null,
 		policy: row.policy ?? null,

@@ -504,6 +504,12 @@ test('pinned app docs: connect, update, clear, browser connect UI, OAuth carry-o
 	const whoamiSq = whoamiRes.data.session.apps.find(a => a.id === created.id)
 	assert.equal(whoamiSq.hasDocs, true)
 	assert.equal('docs' in whoamiSq, false, 'whoami omits full docs body')
+	const summaryApp = db.apps.listByUserId(adminSess.userId).find(a => a.id === created.id)
+	assert.equal(summaryApp.hasDocs, true)
+	assert.equal('docs' in summaryApp, false, 'db.apps.listByUserId omits docs blob')
+	const summaryLink = db.links.listBySessionId(adminSess.id).find(l => l.appId === created.id)
+	assert.equal(summaryLink.app.hasDocs, true)
+	assert.equal('docs' in summaryLink.app, false, 'db.links.listBySessionId omits docs blob')
 	const toolsWithDocs = (await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 101, method: 'tools/list', params: {} } })).data.result.tools
 	const sqTool = toolsWithDocs.find(t => t.name === 'squarespace_api')
 	assert.equal(sqTool.description, `Make HTTP requests to Squarespace APIs. Automatically attaches the configured Squarespace credentials. Linked apps: Squarespace DNS [id=${created.id}, https://account.squarespace.com, hasDocs]. Call control({ action: "get_app", appId }) to read pinned API docs. Direct HTTP (code mode): ${baseUrl()}/api/squarespace/<url> with Authorization: Bearer <token> (mint via control create_session).`)

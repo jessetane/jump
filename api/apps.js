@@ -276,10 +276,13 @@ function get (token, opts = {}) {
 	if (hasCapability(session, 'audit')) {
 		const targetApp = common.requireApp(session.userId, appId)
 		const sharesByAppId = targetApp.type === 'share' ? undefined : buildSharesByAppId(session.userId)
+		const docs = targetApp.type === 'share'
+			? (targetApp.hasDocs ? (db.apps.get(targetApp.appId)?.docs ?? null) : null)
+			: (targetApp.docs ?? null)
 		return {
 			app: {
 				...formatApp(targetApp, { sharesByAppId }),
-				docs: targetApp.docs ?? null
+				docs
 			}
 		}
 	}
@@ -288,10 +291,11 @@ function get (token, opts = {}) {
 		common.requireApp(session.userId, appId)
 		throw httpError(403, 'Access denied: requires audit capability')
 	}
+	const docs = link.app.hasDocs ? (db.apps.get(link.appId)?.docs ?? null) : null
 	return {
 		app: {
 			...common.formatLinkApp(link),
-			docs: link.app.docs ?? null
+			docs
 		}
 	}
 }

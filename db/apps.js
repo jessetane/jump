@@ -7,6 +7,7 @@ import { isPlainObject } from '../util.js'
 export {
 	init,
 	initKeys,
+	hasDocsSql,
 	format,
 	create,
 	get,
@@ -46,8 +47,19 @@ function decryptCredentials (secret, { id, provider, type }) {
 	return JSON.parse(decryptSecret(secret, secretContext(id, provider, type)))
 }
 
+function hasDocsSql (column = 'docs') {
+	return `(${column} IS NOT NULL AND ${column} != '')`
+}
+
+const APP_SUMMARY_SELECT = `
+	id, user_id, provider, type, name, account, base_url, credentials,
+	scopes, expires_at, policy, ${hasDocsSql('docs')} AS has_docs,
+	created, updated
+`
+
 function format (row) {
 	if (!row) return null
+	const hasDocs = 'has_docs' in row ? Boolean(row.has_docs) : Boolean(row.docs)
 	return {
 		id: row.id,
 		userId: row.user_id,
@@ -60,7 +72,8 @@ function format (row) {
 		scopes: row.scopes || null,
 		expiresAt: row.expires_at ?? null,
 		policy: row.policy ?? null,
-		docs: row.docs ?? null,
+		hasDocs,
+		...('docs' in row ? { docs: row.docs ?? null } : {}),
 		created: row.created,
 		updated: row.updated
 	}
@@ -145,7 +158,7 @@ function get (id) {
 
 function listByUserId (userId, opts = {}) {
 	if (!userId) return []
-	let query = 'SELECT * FROM apps WHERE user_id = ?'
+	let query = `SELECT ${APP_SUMMARY_SELECT} FROM apps WHERE user_id = ?`
 	const params = [userId]
 	if (opts.provider) {
 		query += ' AND provider = ?'

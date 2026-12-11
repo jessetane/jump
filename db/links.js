@@ -1,5 +1,5 @@
 import { sqlite } from './index.js'
-import { format as formatApp } from './apps.js'
+import { format as formatApp, hasDocsSql } from './apps.js'
 import { userAccountSql } from './users.js'
 import { serializePolicy } from '../policy.js'
 
@@ -37,7 +37,7 @@ const LINK_SELECT = `
 		apps.name AS app_name, apps.account AS app_account, apps.base_url AS app_base_url,
 		apps.credentials AS app_credentials, apps.scopes AS app_scopes,
 		apps.expires_at AS app_expires_at, apps.policy AS app_policy,
-		apps.docs AS app_docs,
+		${hasDocsSql('apps.docs')} AS app_has_docs,
 		apps.created AS app_created, apps.updated AS app_updated,
 		shares.user_id AS share_user_id, shares.account AS share_account,
 		shares.auth_provider AS share_auth_provider, shares.policy AS share_policy,
@@ -62,7 +62,7 @@ function formatLink (row) {
 		scopes: row.app_scopes,
 		expires_at: row.app_expires_at,
 		policy: row.app_policy,
-		docs: row.app_docs,
+		has_docs: row.app_has_docs,
 		created: row.app_created,
 		updated: row.app_updated
 	})

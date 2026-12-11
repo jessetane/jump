@@ -182,7 +182,7 @@ function buildProviderTool (providerName, providerLinks = [], { base = '' } = {}
 	const id = provider.id
 	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true, includeDocs: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
-	const docsHint = providerLinks.some(l => l.app?.docs) ? ' Call control({ action: "get_app", appId }) to read pinned API docs.' : ''
+	const docsHint = providerLinks.some(l => l.app?.hasDocs) ? ' Call control({ action: "get_app", appId }) to read pinned API docs.' : ''
 	const multi = providerLinks.length > 1
 	const extra = `${multi ? ' and X-Upstream-App: <id>' : ''} (mint via control create_session)`
 	const httpHint = base

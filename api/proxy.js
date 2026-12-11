@@ -46,7 +46,7 @@ function formatLinkedApps (providerLinks, provider, { includeBaseUrl = false, in
 		if (id && label !== id) meta.push(`id=${id}`)
 		const base = includeBaseUrl ? (l.app?.baseUrl || provider.baseUrl) : null
 		if (base) meta.push(base)
-		if (includeDocs && l.app?.docs) meta.push('hasDocs')
+		if (includeDocs && l.app?.hasDocs) meta.push('hasDocs')
 		return meta.length > 0 ? `${label} [${meta.join(', ')}]` : label
 	}).filter(Boolean)
 }
