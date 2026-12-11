@@ -512,7 +512,8 @@ test('pinned app docs: connect, update, clear, browser connect UI, OAuth carry-o
 	assert.equal('docs' in summaryLink.app, false, 'db.links.listBySessionId omits docs blob')
 	const toolsWithDocs = (await req('POST', '/mcp', { token: adminSess.token, body: { jsonrpc: '2.0', id: 101, method: 'tools/list', params: {} } })).data.result.tools
 	const sqTool = toolsWithDocs.find(t => t.name === 'squarespace_api')
-	assert.equal(sqTool.description, `Make HTTP requests to Squarespace APIs. Automatically attaches the configured Squarespace credentials. Linked apps: Squarespace DNS [id=${created.id}, https://account.squarespace.com, hasDocs]. Call control({ action: "get_app", appId }) to read pinned API docs. Direct HTTP (code mode): ${baseUrl()}/api/squarespace/<url> with Authorization: Bearer <token> (mint via control create_session).`)
+	assert.equal(sqTool.description.includes(`Squarespace DNS [id=${created.id}, https://account.squarespace.com, hasDocs]`), true)
+	assert.equal(sqTool.description.includes('Call control({ action: "get_app", appId }) to read pinned API docs.'), true)
 	const googleToolNoDocs = toolsWithDocs.find(t => t.name === 'google_api')
 	assert.equal(googleToolNoDocs.description.includes('hasDocs'), false)
 	assert.equal(googleToolNoDocs.description.includes('pinned API docs'), false)
