@@ -303,10 +303,6 @@ function connect (token, opts = {}, appUrl) {
 	let { provider, type, name, credentials, baseUrl, appId, services, policy, docs, link } = opts
 	provider = provider === undefined || provider === null ? null : requireValidProviderId(provider)
 	let appType = requireAppType(type)
-	const cleanName = optionalString(name, 'name')
-	const appPolicy = policy !== undefined ? common.parseValidPolicy(policy) : null
-	const appDocs = docs !== undefined ? normalizeDocs(docs) : null
-	const shouldLink = requireBoolean(link, 'link', true)
 	let existingApp = null
 	if (appId !== undefined) {
 		existingApp = common.requireApp(session.userId, appId, { allowShare: false })
@@ -326,6 +322,10 @@ function connect (token, opts = {}, appUrl) {
 		provider = existingApp.provider
 		appType = existingApp.type
 	}
+	const cleanName = optionalString(name, 'name')
+	const appPolicy = policy !== undefined ? common.parseValidPolicy(policy) : null
+	const appDocs = docs !== undefined ? normalizeDocs(docs) : null
+	const shouldLink = requireBoolean(link, 'link', true)
 	const normalizedAuth = credentials !== undefined ? normalizeCredentials(credentials) : null
 	if (!appType) {
 		if (normalizedAuth) {
