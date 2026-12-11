@@ -388,7 +388,7 @@ function connect (token, opts = {}, appUrl) {
 			name: existingApp ? existingApp.name : cleanName,
 			baseUrl: existingApp ? (existingApp.baseUrl || null) : validatedBase,
 			policy: appPolicy,
-			docs: existingApp ? (existingApp.docs ?? null) : appDocs,
+			docs: appDocs,
 			...(!appId && { link: shouldLink }),
 			ttl: 10 * 60 * 1000
 		})
