@@ -518,6 +518,7 @@ test('pinned app docs: connect, update, clear, browser connect UI, OAuth carry-o
 	assert.equal(googleToolNoDocs.description.includes('pinned API docs'), false)
 	const fetchedMcp = JSON.parse((await mcp(adminSess.token, 'control', { action: 'get_app', appId: created.id })).content[0].text).app
 	assert.equal(fetchedMcp.docs, docText)
+	assert.equal('hasDocs' in fetchedMcp, false)
 	const fetchedRest = await req('GET', `/api/apps/${created.id}`, { token: adminSess.token })
 	assert.equal(fetchedRest.status, 200)
 	assert.equal(fetchedRest.data.app.docs, docText)

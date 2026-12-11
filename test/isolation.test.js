@@ -681,7 +681,7 @@ test('get_app and GET /api/apps/:id enforce session-link, audit, shareId isolati
 	})).content[0].text).session
 	const workerOwned = JSON.parse((await mcp(worker.token, 'control', { action: 'get_app', appId: linkedOwned.id })).content[0].text).app
 	assert.equal(workerOwned.docs, 'Fulcrum endpoint guide')
-	assert.equal(workerOwned.hasDocs, true)
+	assert.equal('hasDocs' in workerOwned, false)
 	const workerDenied = await mcp(worker.token, 'control', { action: 'get_app', appId: unlinkedOwned.id })
 	assert.equal(workerDenied.isError, true)
 	assert.match(workerDenied.content[0].text, /requires audit capability/)

@@ -279,22 +279,14 @@ function get (token, opts = {}) {
 		const docs = targetApp.type === 'share'
 			? (targetApp.hasDocs ? (db.apps.get(targetApp.appId)?.docs ?? null) : null)
 			: (targetApp.docs ?? null)
-		return {
-			app: {
-				...formatApp(targetApp, { sharesByAppId }),
-				docs
-			}
-		}
+		const { hasDocs: _, ...app } = formatApp(targetApp, { sharesByAppId })
+		return { app: { ...app, docs } }
 	}
 	const link = db.links.listBySessionId(session.id).find(l => l.targetId === appId)
 	if (!link) throw httpError(403, 'Access denied: requires audit capability')
 	const docs = link.app.hasDocs ? (db.apps.get(link.appId)?.docs ?? null) : null
-	return {
-		app: {
-			...common.formatLinkApp(link),
-			docs
-		}
-	}
+	const { hasDocs: _, ...app } = common.formatLinkApp(link)
+	return { app: { ...app, docs } }
 }
 
 function connect (token, opts = {}, appUrl) {
