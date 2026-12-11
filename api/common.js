@@ -115,10 +115,11 @@ function linkSessionApps (sessionId, userId, appIds = []) {
 	}
 }
 
-function formatUpstreamMeta (app) {
+function formatUpstreamMeta (app, opts = {}) {
 	const isShare = app.type === 'share'
 	const appType = isShare ? app.appType : app.type
 	const account = isShare ? app.appAccount : app.account
+	const docsFields = 'docs' in opts ? { docs: opts.docs ?? null } : app.hasDocs ? { hasDocs: true } : {}
 	return {
 		id: app.id,
 		provider: app.provider,
@@ -126,7 +127,7 @@ function formatUpstreamMeta (app) {
 		name: app.name,
 		...(appType !== 'static' ? { account: account || null } : {}),
 		...(app.baseUrl ? { baseUrl: app.baseUrl } : {}),
-		...(app.hasDocs ? { hasDocs: true } : {}),
+		...docsFields,
 		scopes: app.scopes,
 		expiresAt: app.expiresAt,
 		created: app.created,
@@ -134,7 +135,7 @@ function formatUpstreamMeta (app) {
 	}
 }
 
-function formatLinkApp (link) {
+function formatLinkApp (link, opts = {}) {
 	const appPolicy = parsePolicy(link.app.policy)
 	const linkPolicy = parsePolicy(link.policy)
 	const ceilings = link.ceilings.length ? { ceilings: link.ceilings } : {}
@@ -154,7 +155,7 @@ function formatLinkApp (link) {
 				expiresAt: link.app.expiresAt,
 				created: link.share.created,
 				updated: link.share.updated
-			}),
+			}, opts),
 			sharedBy: link.share.sharedBy || null,
 			...(appPolicy !== null ? { appPolicy } : {}),
 			...(sharePolicy !== null ? { sharePolicy } : {}),
@@ -163,7 +164,7 @@ function formatLinkApp (link) {
 		}
 	}
 	return {
-		...formatUpstreamMeta(link.app),
+		...formatUpstreamMeta(link.app, opts),
 		...(appPolicy !== null ? { appPolicy } : {}),
 		...ceilings,
 		policy: linkPolicy

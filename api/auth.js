@@ -38,7 +38,7 @@ function formatSession (s, currentSessionId) {
 		created: s.created,
 		updated: s.updated,
 		...(currentSessionId !== undefined ? { isCurrent: s.id === currentSessionId } : {}),
-		apps: links.map(common.formatLinkApp)
+		apps: links.map(l => common.formatLinkApp(l))
 	}
 }
 

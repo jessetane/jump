@@ -32,8 +32,8 @@ const DISALLOWED_CREDENTIAL_HEADERS = new Set([
 	'host'
 ])
 
-function formatApp (app, { sharesByAppId } = {}) {
-	const item = common.formatUpstreamMeta(app)
+function formatApp (app, opts = {}) {
+	const item = common.formatUpstreamMeta(app, opts)
 	if (app.type === 'share') {
 		const appPolicy = parsePolicy(app.appPolicy)
 		item.sharedBy = app.sharedBy || null
@@ -41,7 +41,7 @@ function formatApp (app, { sharesByAppId } = {}) {
 		item.policy = parsePolicy(app.policy)
 	} else {
 		item.policy = parsePolicy(app.policy)
-		const shares = sharesByAppId?.get(app.id)
+		const shares = opts.sharesByAppId?.get(app.id)
 		if (shares) item.shares = shares
 	}
 	return item
@@ -277,16 +277,14 @@ function get (token, opts = {}) {
 		const targetApp = common.requireApp(session.userId, appId)
 		const sharesByAppId = targetApp.type === 'share' ? undefined : buildSharesByAppId(session.userId, targetApp.id)
 		const docs = targetApp.type === 'share'
-			? (targetApp.hasDocs ? (db.apps.get(targetApp.appId)?.docs ?? null) : null)
-			: (targetApp.docs ?? null)
-		const { hasDocs: _, ...app } = formatApp(targetApp, { sharesByAppId })
-		return { app: { ...app, docs } }
+			? (targetApp.hasDocs ? db.apps.get(targetApp.appId)?.docs : null)
+			: targetApp.docs
+		return { app: formatApp(targetApp, { sharesByAppId, docs }) }
 	}
 	const link = db.links.listBySessionId(session.id).find(l => l.targetId === appId)
 	if (!link) throw httpError(403, 'Access denied: requires audit capability')
-	const docs = link.app.hasDocs ? (db.apps.get(link.appId)?.docs ?? null) : null
-	const { hasDocs: _, ...app } = common.formatLinkApp(link)
-	return { app: { ...app, docs } }
+	const docs = link.app.hasDocs ? db.apps.get(link.appId)?.docs : null
+	return { app: common.formatLinkApp(link, { docs }) }
 }
 
 function connect (token, opts = {}, appUrl) {
