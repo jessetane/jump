@@ -161,11 +161,10 @@ function buildControlTool (session) {
 	for (const name of propNames) {
 		properties[name] = allProps[name]
 	}
+	const nonAdminTail = ' and mint or revoke narrower child sessions (e.g. short-lived tokens for code mode). Child sessions can only restrict (never widen) existing app or parent policies.'
 	const description = isAdmin
 		? 'Administer MCP sessions, connected upstream apps, cross-user app shares, routing policies, login keys, and usage logs. Note: link_app and share_app upsert in place—re-calling them replaces the existing policy.'
-		: canAudit
-			? 'Inspect sessions, connected apps, and usage logs, and mint or revoke narrower child sessions (e.g. short-lived tokens for code mode). Child sessions can only access a subset of your linked apps and inherit your policy restrictions.'
-			: 'Inspect this session and mint or revoke narrower child sessions (e.g. short-lived tokens for code mode). Child sessions can only access a subset of your linked apps and inherit your policy restrictions.'
+		: `${canAudit ? 'Inspect sessions, connected apps, and usage logs,' : 'Inspect this session'}${nonAdminTail}`
 	return {
 		name: 'control',
 		description,
