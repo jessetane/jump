@@ -229,6 +229,11 @@
 					showError(err.message)
 					return
 				}
+				const docs = document.getElementById('app-docs').value
+				if (new TextEncoder().encode(docs.trim()).length > 256 * 1024) {
+					showError('docs must be at most 256 KB')
+					return
+				}
 				const submitBtn = document.getElementById('submit-btn')
 				const origText = submitBtn.textContent
 				submitBtn.disabled = true
