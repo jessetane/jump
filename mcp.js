@@ -110,7 +110,7 @@ function buildControlTool (session) {
 		+ (providerGuides.length > 0 ? ` Unqualified names support read & write unless noted — ${providerGuides.join('; ')}.` : '')
 	const allProps = {
 		sessionId: { type: 'string', description: 'Target session token ID.' },
-		appId: { type: 'string', description: isAdmin ? 'Target upstream app token ID (for get_app, connect_app to re-authenticate OAuth or rotate static credentials via browser, plus update_app, disconnect_app, share_app, unshare_app, link_app, unlink_app, list_logs).' : 'Target upstream app token ID (for get_app and list_logs).' },
+		appId: { type: 'string', description: isAdmin ? 'Target upstream or shared app ID (for get_app, connect_app to re-authenticate OAuth or rotate static credentials via browser, plus update_app, disconnect_app, share_app, unshare_app, link_app, unlink_app, list_logs).' : 'Target upstream or shared app ID (for get_app and list_logs).' },
 		linkAppIds: {
 			type: 'array',
 			items: { type: 'string' },
