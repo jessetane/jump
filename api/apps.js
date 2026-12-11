@@ -287,10 +287,7 @@ function get (token, opts = {}) {
 		}
 	}
 	const link = db.links.listBySessionId(session.id).find(l => l.targetId === appId)
-	if (!link) {
-		common.requireApp(session.userId, appId)
-		throw httpError(403, 'Access denied: requires audit capability')
-	}
+	if (!link) throw httpError(403, 'Access denied: requires audit capability')
 	const docs = link.app.hasDocs ? (db.apps.get(link.appId)?.docs ?? null) : null
 	return {
 		app: {
