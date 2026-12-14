@@ -107,16 +107,6 @@ For headless or embedded installations, pass a bearer token (from `create_sessio
 }
 ```
 
-For local coding agents to run code mode scripts without extra setup turns or token exposure, export a non-admin token as `JUMP_TOKEN` in your shell profile and add a rule to `GEMINI.md`, `CLAUDE.md`, or `AGENTS.md`:
-
-```sh
-# mint via control({ action: 'create_session', name: 'JUMP_TOKEN', linkAppIds: ['<app_id>'] })
-# link new apps later via link_app on the same sessionId without rotating the token
-export JUMP_TOKEN="<token>"
-```
-
-> For Jump direct HTTP / code mode scripts, use `$JUMP_TOKEN` from the shell environment (without reading or printing it) as the Bearer token instead of minting a session.
-
 ## API
 
 ### MCP
