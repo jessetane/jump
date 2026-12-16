@@ -140,7 +140,11 @@ export default {
 				name: 'Gmail',
 				scopes: {
 					read: ['https://www.googleapis.com/auth/gmail.readonly'],
-					write: ['https://mail.google.com/']
+					write: [
+						'https://mail.google.com/',
+						'https://www.googleapis.com/auth/gmail.settings.basic',
+						'https://www.googleapis.com/auth/gmail.settings.sharing'
+					]
 				}
 			},
 			photos: {

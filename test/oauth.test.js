@@ -1184,6 +1184,8 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/drive.readonly'))
 		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/drive.activity.readonly'))
 		assert.ok(gScopes.includes('https://mail.google.com/'))
+		assert.ok(gScopes.includes('https://www.googleapis.com/auth/gmail.settings.basic'))
+		assert.ok(gScopes.includes('https://www.googleapis.com/auth/gmail.settings.sharing'))
 		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/gmail.readonly'))
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/youtube'))
 		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/youtube.readonly'))
