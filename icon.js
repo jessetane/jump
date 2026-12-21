@@ -88,7 +88,7 @@ function cov (d, aa) {
 	return Math.max(0, Math.min(1, 0.5 - d / aa))
 }
 
-/** Rasterizes the jump icon to an anti-aliased RGBA PNG buffer. */
+/** Rasterizes the app icon to an anti-aliased RGBA PNG buffer. */
 function renderIconPng (size, { bg = null, halo = 0 } = {}) {
 	const buf = Buffer.alloc(size * size * 4)
 	const aa = 1.0 / size

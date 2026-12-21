@@ -21,7 +21,7 @@ test('provider URL allowlists, target resolution, path traversal, and SSRF IP/ho
 	assert.equal(providers.google.isAllowedUrl('http://www.googleapis.com/drive/v3/files').allowed, false)
 	assert.equal(providers.google.isAllowedUrl('https://evilgoogleapis.com/x').allowed, false)
 	assert.equal(providers.google.isAllowedUrl('https://user:pass@www.googleapis.com/drive/v3/files').allowed, false)
-	assert.equal(providers.github.isAllowedUrl('https://api.github.com/repos/jessetane/jump').allowed, true)
+	assert.equal(providers.github.isAllowedUrl('https://api.github.com/repos/acme/app').allowed, true)
 	assert.equal(providers.github.isAllowedUrl('https://api.github.com:8443/user').allowed, false)
 	assert.equal(providers.github.isAllowedUrl('https://evil.com/repos').allowed, false)
 	const customProv = providers.createProvider({ id: 'scoped_prov', baseUrl: 'https://api.custom.dev/v2/tenant-a' })
@@ -802,7 +802,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		assert.equal(captured.at(-1).headers['notion-version'], '2022-06-28')
 		const notionHttp = await req('POST', '/api/notion/v1/pages?WORKspace=spoof&apikey=spoof&page=1', {
 			token: session.token,
-			headers: { 'notion-version': '1999', cookie: 'sid=1', 'x-api-key': 'jump_key', 'x-safe': 'keep' },
+			headers: { 'notion-version': '1999', cookie: 'sid=1', 'x-api-key': 'api_secret', 'x-safe': 'keep' },
 			body: Buffer.from('raw')
 		})
 		assert.equal(notionHttp.status, 200, notionHttp.text)
@@ -862,7 +862,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		assert.equal(captured.at(-1).method, 'OPTIONS')
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer sk_3')
 		assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
-		assert.equal(captured.at(-1).headers['user-agent'], 'jump-test')
+		assert.equal(captured.at(-1).headers['user-agent'], 'app-test')
 		await withEnv({ USER_AGENT: 'custom-agent/2.0' }, async () => {
 			assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
 			assert.equal(captured.at(-1).headers['user-agent'], 'custom-agent/2.0')
@@ -1074,7 +1074,7 @@ test('upstream trace headers are captured in audit logs across buffered, streami
 		const ghLogs = db.logs.listByUserId(user.id, { provider: 'github' })
 		assert.equal(ghLogs[0].requestId, 'gh_req_789')
 	})
-	const migDbPath = path.join(os.tmpdir(), `jump-logs-mig-${process.pid}.db`)
+	const migDbPath = path.join(os.tmpdir(), `app-logs-mig-${process.pid}.db`)
 	const rootDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 	try {
 		const oldDb = new DatabaseSync(migDbPath)

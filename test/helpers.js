@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import tls from 'node:tls'
 
-const testDbPath = path.join(os.tmpdir(), `jump-test-${process.pid}-${randomUUID()}.db`)
+const testDbPath = path.join(os.tmpdir(), `app-test-${process.pid}-${randomUUID()}.db`)
 process.env.DB_PATH = testDbPath
 console.log = () => {}
 process.env.APP_URL = ''
@@ -17,7 +17,7 @@ process.env.GOOGLE_CLIENT_ID = 'test-client-id'
 process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret'
 process.env.ALLOWED_REDIRECT_DOMAINS = 'chatgpt.com,*.antigravity.google,antigravity,cursor,vscode'
 process.env.OAUTH_RATE_LIMIT = '10000'
-process.env.USER_AGENT = 'jump-test'
+process.env.USER_AGENT = 'app-test'
 
 const { server, bootstrapLocalAdmin } = await import('../server.js')
 const db = await import('../db/index.js')

@@ -1176,7 +1176,7 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 	await withEnv({ GOOGLE_CLIENT_ID: 'g-cid', GOOGLE_CLIENT_SECRET: 'g-sec', GITHUB_CLIENT_ID: 'gh-cid', GITHUB_CLIENT_SECRET: 'gh-sec' }, async () => {
 		const googleUrl = new URL(providers.google.buildAuthUrl({
 			state: 'st-g',
-			callbackUrl: 'https://jump.example.com/oauth/callback',
+			callbackUrl: 'https://app.example.com/oauth/callback',
 			services: ['drive:read', 'drive:write', 'gmail:read', 'gmail:write', 'youtube:read', 'youtube:write', 'photos:read', 'photos:write', 'meet:read', 'meet:write', 'apps_script:read', 'apps_script:write', 'admin:read', 'admin:write', 'cloud:read', 'cloud:write']
 		}))
 		const gScopes = googleUrl.searchParams.get('scope').split(' ')
@@ -1202,7 +1202,7 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/cloud-platform.read-only'))
 		const readOnlyUrl = new URL(providers.google.buildAuthUrl({
 			state: 'st-g-ro',
-			callbackUrl: 'https://jump.example.com/oauth/callback',
+			callbackUrl: 'https://app.example.com/oauth/callback',
 			services: ['drive:read', 'gmail:read']
 		}))
 		const roScopes = readOnlyUrl.searchParams.get('scope').split(' ')
@@ -1210,7 +1210,7 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 		assert.ok(roScopes.includes('https://www.googleapis.com/auth/gmail.readonly'))
 		const ghUrl = new URL(providers.github.buildAuthUrl({
 			state: 'st-gh',
-			callbackUrl: 'https://jump.example.com/oauth/callback',
+			callbackUrl: 'https://app.example.com/oauth/callback',
 			services: ['repo:read', 'repo:write', 'org:read', 'org:admin', 'user:write', 'packages:read', 'packages:write']
 		}))
 		const ghScopes = ghUrl.searchParams.get('scope').split(' ')

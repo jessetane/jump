@@ -132,7 +132,7 @@ test('session tokens, refresh tokens, and ephemeral oauth codes/states are hashe
 })
 
 test('encryption key sources, rotation across restarts, and VACUUM scrubbing of old ciphertext', async () => {
-	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jump-crypto-rot-'))
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-crypto-rot-'))
 	const k1 = cryptoMod.generateKey()
 	const k2 = cryptoMod.generateKey()
 	try {

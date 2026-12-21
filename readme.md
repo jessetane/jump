@@ -190,7 +190,7 @@ ALL    /api/:provider/*                         # streaming http proxy
 
 ## Security
 
-* **Storage** - Session tokens and auth codes are stored as SHA-256 digests; upstream credentials are encrypted at rest with AES-256-GCM (per-write HKDF-SHA256). Keys load from `$CREDENTIALS_DIRECTORY/jump.key`, `ENCRYPTION_KEY`, or `<DB_PATH>.key` (`0600`), with rotation via `.old` or `<new>,<old>`.
+* **Storage** - Session tokens and auth codes are stored as SHA-256 digests; upstream credentials are encrypted at rest with AES-256-GCM (per-write HKDF-SHA256). Keys load from `$CREDENTIALS_DIRECTORY/<name>.key`, `ENCRYPTION_KEY`, or `<DB_PATH>.key` (`0600`), with rotation via `.old` or `<new>,<old>`.
 * **Auth & isolation** - Client sign-in uses OAuth 2.1 with S256 PKCE, `ALLOWED_REDIRECT_DOMAINS`, optional `OAUTH_PROVIDERS` role filtering (`auth` / `app`), and `SSO_DOMAINS` IdP pinning. Default sessions are restricted to their linked tools and can only mint narrower child sessions (subset of apps, inherited ceilings, capped TTL); `audit` grants read-only inspection across sessions, apps, and logs, and `admin` grants full control.
 * **Upstream proxy** - Credentials are redacted from responses and logs and stripped across cross-origin redirects. Every hop blocks private/metadata IPs at DNS resolution, and app, share, parent ceiling, and session policies are each enforced independently.
 * **Deployment** - Binds to `127.0.0.1` by default and derives public URLs from `APP_URL` (or `Host` / loopback `X-Forwarded-*`). In production, set `APP_URL` or run behind a local reverse proxy that overwrites those headers, and supply the encryption key via systemd credentials or `ENCRYPTION_KEY`.

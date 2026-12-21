@@ -38,9 +38,9 @@ test('HTTP security headers, malformed URL 400, OPTIONS CORS, and 404 routing', 
 		assert.ok(res.text.includes('<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">'))
 		assert.ok(res.text.includes('<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">'))
 	}
-	const forwardedIndex = await req('GET', '/', { headers: { 'x-forwarded-host': 'jump.example.com', 'x-forwarded-proto': 'https' } })
+	const forwardedIndex = await req('GET', '/', { headers: { 'x-forwarded-host': 'app.example.com', 'x-forwarded-proto': 'https' } })
 	assert.equal(forwardedIndex.status, 200)
-	assert.ok(forwardedIndex.text.includes('<meta property="og:image" content="https://jump.example.com/icon.png">'))
+	assert.ok(forwardedIndex.text.includes('<meta property="og:image" content="https://app.example.com/icon.png">'))
 	const svgRes = await fetch(`${baseUrl()}/favicon.svg`)
 	assert.equal(svgRes.status, 200)
 	assert.equal(svgRes.headers.get('content-type'), 'image/svg+xml; charset=utf-8')
@@ -403,7 +403,7 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 })
 
 test('getBaseUrl / getClientIp fail-closed proxy trust, OAuth rate limiting, and graceful SIGTERM shutdown', async () => {
-	assert.equal(netMod.getBaseUrl({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-host': 'jump.acme.com:443', 'x-forwarded-proto': 'https' } }), 'https://jump.acme.com')
+	assert.equal(netMod.getBaseUrl({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-host': 'app.acme.com:443', 'x-forwarded-proto': 'https' } }), 'https://app.acme.com')
 	assert.equal(netMod.getBaseUrl({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-host': 'evil.com"><script>' } }), 'http://localhost:8080')
 	assert.equal(netMod.getBaseUrl({ socket: { remoteAddress: '203.0.113.5' }, headers: { host: '127.0.0.1:8080', 'x-forwarded-host': 'evil.com', 'x-forwarded-proto': 'https' } }), 'http://127.0.0.1:8080')
 	assert.equal(netMod.getBaseUrl({ socket: {}, headers: { host: '127.0.0.1:8080', 'x-forwarded-host': 'evil.com' } }), 'http://127.0.0.1:8080')
@@ -424,7 +424,7 @@ test('getBaseUrl / getClientIp fail-closed proxy trust, OAuth rate limiting, and
 	await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve))
 	const freePort = probe.address().port
 	await new Promise(resolve => probe.close(resolve))
-	const subDbPath = path.join(os.tmpdir(), `jump-shutdown-${process.pid}.db`)
+	const subDbPath = path.join(os.tmpdir(), `app-shutdown-${process.pid}.db`)
 	for (const [envKey, envVal, errMatch] of [
 		['USER_AGENT', undefined, /USER_AGENT must be set/],
 		['USER_AGENT', '   ', /USER_AGENT must be set/],
@@ -432,7 +432,7 @@ test('getBaseUrl / getClientIp fail-closed proxy trust, OAuth rate limiting, and
 		['OAUTH_PROVIDERS', 'stripe', /Invalid OAUTH_PROVIDERS provider/],
 		['OAUTH_RATE_LIMIT', 'abc', /Invalid OAUTH_RATE_LIMIT/]
 	]) {
-		const env = { ...process.env, HOST: '127.0.0.1', PORT: String(freePort), DB_PATH: subDbPath, USER_AGENT: 'jump-test' }
+		const env = { ...process.env, HOST: '127.0.0.1', PORT: String(freePort), DB_PATH: subDbPath, USER_AGENT: 'app-test' }
 		if (envVal === undefined) delete env[envKey]
 		else env[envKey] = envVal
 		const bootFail = spawnSync(process.execPath, [path.join(dirname, '..', 'index.js')], {
@@ -446,7 +446,7 @@ test('getBaseUrl / getClientIp fail-closed proxy trust, OAuth rate limiting, and
 	}
 	const child = spawn(process.execPath, [path.join(dirname, '..', 'index.js')], {
 		cwd: dirname,
-		env: { ...process.env, HOST: '127.0.0.1', PORT: String(freePort), DB_PATH: subDbPath, USER_AGENT: 'jump-test' },
+		env: { ...process.env, HOST: '127.0.0.1', PORT: String(freePort), DB_PATH: subDbPath, USER_AGENT: 'app-test' },
 		stdio: ['ignore', 'pipe', 'pipe']
 	})
 	let inflight = null
@@ -568,7 +568,7 @@ test('pinned app docs: connect, update, clear, browser connect UI, OAuth carry-o
 		body: { code: rotateCode, provider: 'uisp', name: 'UISP Docs', baseUrl: 'https://uisp.example.com', credentials: 'tok_uisp_2' }
 	})).status, 200)
 	assert.equal((await req('GET', `/api/apps/${browserAppId}`, { token: adminSess.token })).data.app.docs, 'Submitted UISP docs', 'Omitting docs on rotation preserves existing docs')
-	const legacyDbPath = path.join(os.tmpdir(), `jump-legacy-apps-${process.pid}.db`)
+	const legacyDbPath = path.join(os.tmpdir(), `app-legacy-apps-${process.pid}.db`)
 	try {
 		const { DatabaseSync } = await import('node:sqlite')
 		const legacyDb = new DatabaseSync(legacyDbPath)

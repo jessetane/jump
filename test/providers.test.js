@@ -5,16 +5,16 @@ import { useServer, createTestSession, withMockFetch, withEnv, db, providers } f
 useServer()
 
 test('provider-specific hooks: google and github buildAuthUrl, extractAccount, and revokeToken', async () => {
-	const googleConnectUrl = new URL(providers.google.buildAuthUrl({ state: 'st-g', callbackUrl: 'https://jump.test/oauth/callback', services: ['gmail'], loginHint: 'Alice@Example.com' }))
+	const googleConnectUrl = new URL(providers.google.buildAuthUrl({ state: 'st-g', callbackUrl: 'https://app.test/oauth/callback', services: ['gmail'], loginHint: 'Alice@Example.com' }))
 	assert.equal(googleConnectUrl.searchParams.get('access_type'), 'offline')
 	assert.equal(googleConnectUrl.searchParams.get('prompt'), 'consent')
 	assert.equal(googleConnectUrl.searchParams.get('login_hint'), 'Alice@Example.com')
 	assert.deepEqual(googleConnectUrl.searchParams.get('scope').split(' '), ['https://www.googleapis.com/auth/userinfo.email', 'https://www.googleapis.com/auth/userinfo.profile', 'https://www.googleapis.com/auth/gmail.readonly'])
-	const googleLoginUrl = new URL(providers.google.buildAuthUrl({ state: 'st-g2', callbackUrl: 'https://jump.test/oauth/callback', login: true }))
+	const googleLoginUrl = new URL(providers.google.buildAuthUrl({ state: 'st-g2', callbackUrl: 'https://app.test/oauth/callback', login: true }))
 	assert.equal(googleLoginUrl.searchParams.get('access_type'), null)
 	assert.equal(googleLoginUrl.searchParams.get('prompt'), null)
 	await withEnv({ GITHUB_CLIENT_ID: 'gh_id', GITHUB_CLIENT_SECRET: 'gh_sec' }, async () => {
-		const ghAuthUrl = new URL(providers.github.buildAuthUrl({ state: 'st-gh', callbackUrl: 'https://jump.test/oauth/callback', services: ['repo:write', 'org:admin', 'workflow'], loginHint: 'octocat' }))
+		const ghAuthUrl = new URL(providers.github.buildAuthUrl({ state: 'st-gh', callbackUrl: 'https://app.test/oauth/callback', services: ['repo:write', 'org:admin', 'workflow'], loginHint: 'octocat' }))
 		assert.equal(ghAuthUrl.searchParams.get('login'), 'octocat')
 		assert.deepEqual(ghAuthUrl.searchParams.get('scope').split(' '), ['read:user', 'repo', 'admin:org', 'workflow'])
 	})
@@ -48,15 +48,15 @@ test('provider-specific hooks: google and github buildAuthUrl, extractAccount, a
 		})
 		assert.equal(ghRevokeReqs.length, 0, 'GitHub revoke is a no-op without client credentials')
 		await withEnv({ GITHUB_CLIENT_ID: 'gh_id', GITHUB_CLIENT_SECRET: 'gh_sec' }, async () => {
-			await assert.rejects(() => providers.github.exchangeCode({ code: 'gh-code', callbackUrl: 'https://jump.test/oauth/callback' }), /Could not retrieve account identifier/)
+			await assert.rejects(() => providers.github.exchangeCode({ code: 'gh-code', callbackUrl: 'https://app.test/oauth/callback' }), /Could not retrieve account identifier/)
 			ghMissingLogin = false
-			const ghExchanged = await providers.github.exchangeCode({ code: 'gh-code', callbackUrl: 'https://jump.test/oauth/callback' })
+			const ghExchanged = await providers.github.exchangeCode({ code: 'gh-code', callbackUrl: 'https://app.test/oauth/callback' })
 			assert.equal(ghExchanged.account, 'OctoCat')
 			await providers.github.revokeToken(ghApp)
 			assert.equal(ghRevokeReqs.length, 1)
 			assert.equal(ghRevokeReqs[0].url, 'https://api.github.com/applications/gh_id/token')
 			assert.equal(ghRevokeReqs[0].method, 'DELETE')
-			assert.equal(ghRevokeReqs[0].ua, 'jump-test')
+			assert.equal(ghRevokeReqs[0].ua, 'app-test')
 			assert.equal(ghRevokeReqs[0].auth, `Basic ${Buffer.from('gh_id:gh_sec').toString('base64')}`)
 			assert.deepEqual(JSON.parse(ghRevokeReqs[0].body), { access_token: 'gho_rev' })
 			await providers.github.revokeToken(ghApp)
@@ -64,7 +64,7 @@ test('provider-specific hooks: google and github buildAuthUrl, extractAccount, a
 		})
 		await providers.google.revokeToken(googleApp)
 		assert.equal(googleRevokeReq?.method, 'POST')
-		assert.equal(googleRevokeReq?.ua, 'jump-test')
+		assert.equal(googleRevokeReq?.ua, 'app-test')
 		assert.equal(googleRevokeReq?.contentType, 'application/x-www-form-urlencoded')
 		assert.equal(new URLSearchParams(googleRevokeReq?.body).get('token'), '1//rev')
 	})
@@ -94,7 +94,7 @@ test('fetchOauth and fetchOauthJson normalize mixed-case and Headers overrides w
 	assert.deepEqual(seen[1].headers, {
 		accept: 'application/vnd.github+json',
 		'x-extra': 'yes',
-		'user-agent': 'jump-test'
+		'user-agent': 'app-test'
 	})
 })
 
