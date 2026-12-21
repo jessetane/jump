@@ -426,8 +426,7 @@ test('getBaseUrl / getClientIp fail-closed proxy trust, OAuth rate limiting, and
 	await new Promise(resolve => probe.close(resolve))
 	const subDbPath = path.join(os.tmpdir(), `app-shutdown-${process.pid}.db`)
 	for (const [envKey, envVal, errMatch] of [
-		['USER_AGENT', undefined, /USER_AGENT must be set/],
-		['USER_AGENT', '   ', /USER_AGENT must be set/],
+		['USER_AGENT', 'bad\nagent', /USER_AGENT must be a single-line string/],
 		['SSO_DOMAINS', 'bad-entry', /Invalid SSO_DOMAINS entry/],
 		['OAUTH_PROVIDERS', 'stripe', /Invalid OAUTH_PROVIDERS provider/],
 		['OAUTH_RATE_LIMIT', 'abc', /Invalid OAUTH_RATE_LIMIT/]

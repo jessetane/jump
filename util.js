@@ -219,9 +219,10 @@ function positiveNumberEnv (name, fallback) {
 
 function getUserAgent () {
 	const raw = process.env.USER_AGENT
-	const trimmed = typeof raw === 'string' ? raw.trim() : ''
-	if (!trimmed || /[\r\n\0]/.test(trimmed)) {
-		throw new Error('USER_AGENT must be set to a non-empty single-line string')
+	if (raw === undefined || String(raw).trim() === '') return APP_NAME
+	const trimmed = String(raw).trim()
+	if (/[\r\n\0]/.test(trimmed)) {
+		throw new Error('USER_AGENT must be a single-line string')
 	}
 	return trimmed
 }

@@ -867,6 +867,10 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 			assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
 			assert.equal(captured.at(-1).headers['user-agent'], 'custom-agent/2.0')
 		})
+		await withEnv({ USER_AGENT: undefined }, async () => {
+			assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
+			assert.equal(captured.at(-1).headers['user-agent'], utilMod.APP_NAME)
+		})
 		const mixedSess = db.sessions.create({ userId: session.userId, capabilities: [] })
 		const ghPersonal = db.apps.create({ userId: session.userId, provider: 'github', type: 'oauth', name: 'Personal', account: 'octo', credentials: { accessToken: 'gho_personal' } })
 		const ghEnterprise = db.apps.create({ userId: session.userId, provider: 'github', type: 'static', name: 'GHE', baseUrl: upstreamUrl, credentials: { headers: { authorization: 'Bearer ghp_enterprise' } } })
