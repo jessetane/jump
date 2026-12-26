@@ -40,6 +40,7 @@ export default {
 			'https://www.googleapis.com/auth/youtube': ['https://www.googleapis.com/auth/youtube.readonly'],
 			'https://mail.google.com/': ['https://www.googleapis.com/auth/gmail.readonly'],
 			'https://www.googleapis.com/auth/chat.spaces': ['https://www.googleapis.com/auth/chat.spaces.readonly'],
+			'https://www.googleapis.com/auth/chat.memberships': ['https://www.googleapis.com/auth/chat.memberships.readonly'],
 			'https://www.googleapis.com/auth/chat.messages': ['https://www.googleapis.com/auth/chat.messages.readonly'],
 			'https://www.googleapis.com/auth/webmasters': ['https://www.googleapis.com/auth/webmasters.readonly'],
 			'https://www.googleapis.com/auth/analytics': ['https://www.googleapis.com/auth/analytics.readonly'],
@@ -169,10 +170,12 @@ export default {
 				scopes: {
 					read: [
 						'https://www.googleapis.com/auth/chat.spaces.readonly',
+						'https://www.googleapis.com/auth/chat.memberships.readonly',
 						'https://www.googleapis.com/auth/chat.messages.readonly'
 					],
 					write: [
 						'https://www.googleapis.com/auth/chat.spaces',
+						'https://www.googleapis.com/auth/chat.memberships',
 						'https://www.googleapis.com/auth/chat.messages'
 					]
 				}

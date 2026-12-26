@@ -1177,7 +1177,7 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 		const googleUrl = new URL(providers.google.buildAuthUrl({
 			state: 'st-g',
 			callbackUrl: 'https://app.example.com/oauth/callback',
-			services: ['drive:read', 'drive:write', 'gmail:read', 'gmail:write', 'youtube:read', 'youtube:write', 'photos:read', 'photos:write', 'meet:read', 'meet:write', 'apps_script:read', 'apps_script:write', 'admin:read', 'admin:write', 'cloud:read', 'cloud:write']
+			services: ['drive:read', 'drive:write', 'gmail:read', 'gmail:write', 'youtube:read', 'youtube:write', 'photos:read', 'photos:write', 'meet:read', 'meet:write', 'chat:read', 'chat:write', 'apps_script:read', 'apps_script:write', 'admin:read', 'admin:write', 'cloud:read', 'cloud:write']
 		}))
 		const gScopes = googleUrl.searchParams.get('scope').split(' ')
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/drive'))
@@ -1194,6 +1194,8 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/photoslibrary.appendonly'))
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/meetings.space.readonly'))
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/meetings.space.created'))
+		assert.ok(gScopes.includes('https://www.googleapis.com/auth/chat.memberships'))
+		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/chat.memberships.readonly'))
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/script.metrics'))
 		assert.ok(!gScopes.includes('https://www.googleapis.com/auth/script.projects.readonly'))
 		assert.ok(gScopes.includes('https://www.googleapis.com/auth/admin.reports.audit.readonly'))
@@ -1203,11 +1205,12 @@ test('buildAuthUrl deduplicates implied weaker scopes without dropping distinct 
 		const readOnlyUrl = new URL(providers.google.buildAuthUrl({
 			state: 'st-g-ro',
 			callbackUrl: 'https://app.example.com/oauth/callback',
-			services: ['drive:read', 'gmail:read']
+			services: ['drive:read', 'gmail:read', 'chat:read']
 		}))
 		const roScopes = readOnlyUrl.searchParams.get('scope').split(' ')
 		assert.ok(roScopes.includes('https://www.googleapis.com/auth/drive.readonly'))
 		assert.ok(roScopes.includes('https://www.googleapis.com/auth/gmail.readonly'))
+		assert.ok(roScopes.includes('https://www.googleapis.com/auth/chat.memberships.readonly'))
 		const ghUrl = new URL(providers.github.buildAuthUrl({
 			state: 'st-gh',
 			callbackUrl: 'https://app.example.com/oauth/callback',
