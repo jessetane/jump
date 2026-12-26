@@ -42,8 +42,12 @@ export default {
 			'https://www.googleapis.com/auth/chat.spaces': ['https://www.googleapis.com/auth/chat.spaces.readonly'],
 			'https://www.googleapis.com/auth/chat.memberships': ['https://www.googleapis.com/auth/chat.memberships.readonly'],
 			'https://www.googleapis.com/auth/chat.messages': ['https://www.googleapis.com/auth/chat.messages.readonly'],
+			'https://www.googleapis.com/auth/chat.users.readstate': ['https://www.googleapis.com/auth/chat.users.readstate.readonly'],
+			'https://www.googleapis.com/auth/chat.users.sections': ['https://www.googleapis.com/auth/chat.users.sections.readonly'],
+			'https://www.googleapis.com/auth/chat.customemojis': ['https://www.googleapis.com/auth/chat.customemojis.readonly'],
 			'https://www.googleapis.com/auth/webmasters': ['https://www.googleapis.com/auth/webmasters.readonly'],
 			'https://www.googleapis.com/auth/analytics': ['https://www.googleapis.com/auth/analytics.readonly'],
+			'https://www.googleapis.com/auth/analytics.manage.users': ['https://www.googleapis.com/auth/analytics.manage.users.readonly'],
 			'https://www.googleapis.com/auth/postmaster': ['https://www.googleapis.com/auth/postmaster.traffic.readonly'],
 			'https://www.googleapis.com/auth/script.projects': ['https://www.googleapis.com/auth/script.projects.readonly'],
 			'https://www.googleapis.com/auth/script.deployments': ['https://www.googleapis.com/auth/script.deployments.readonly'],
@@ -102,7 +106,10 @@ export default {
 			forms: {
 				name: 'Google Forms',
 				scopes: {
-					read: ['https://www.googleapis.com/auth/forms.body.readonly'],
+					read: [
+						'https://www.googleapis.com/auth/forms.body.readonly',
+						'https://www.googleapis.com/auth/forms.responses.readonly'
+					],
 					write: ['https://www.googleapis.com/auth/forms.body']
 				}
 			},
@@ -123,7 +130,11 @@ export default {
 			contacts: {
 				name: 'Google Contacts',
 				scopes: {
-					read: ['https://www.googleapis.com/auth/contacts.readonly'],
+					read: [
+						'https://www.googleapis.com/auth/contacts.readonly',
+						'https://www.googleapis.com/auth/contacts.other.readonly',
+						'https://www.googleapis.com/auth/directory.readonly'
+					],
 					write: ['https://www.googleapis.com/auth/contacts']
 				}
 			},
@@ -134,7 +145,10 @@ export default {
 						'https://www.googleapis.com/auth/youtube.readonly',
 						'https://www.googleapis.com/auth/yt-analytics.readonly'
 					],
-					write: ['https://www.googleapis.com/auth/youtube']
+					write: [
+						'https://www.googleapis.com/auth/youtube',
+						'https://www.googleapis.com/auth/youtube.force-ssl'
+					]
 				}
 			},
 			gmail: {
@@ -162,7 +176,10 @@ export default {
 				name: 'Google Meet',
 				scopes: {
 					read: ['https://www.googleapis.com/auth/meetings.space.readonly'],
-					write: ['https://www.googleapis.com/auth/meetings.space.created']
+					write: [
+						'https://www.googleapis.com/auth/meetings.space.created',
+						'https://www.googleapis.com/auth/meetings.space.settings'
+					]
 				}
 			},
 			chat: {
@@ -171,12 +188,18 @@ export default {
 					read: [
 						'https://www.googleapis.com/auth/chat.spaces.readonly',
 						'https://www.googleapis.com/auth/chat.memberships.readonly',
-						'https://www.googleapis.com/auth/chat.messages.readonly'
+						'https://www.googleapis.com/auth/chat.messages.readonly',
+						'https://www.googleapis.com/auth/chat.users.readstate.readonly',
+						'https://www.googleapis.com/auth/chat.users.sections.readonly',
+						'https://www.googleapis.com/auth/chat.customemojis.readonly'
 					],
 					write: [
 						'https://www.googleapis.com/auth/chat.spaces',
 						'https://www.googleapis.com/auth/chat.memberships',
-						'https://www.googleapis.com/auth/chat.messages'
+						'https://www.googleapis.com/auth/chat.messages',
+						'https://www.googleapis.com/auth/chat.users.readstate',
+						'https://www.googleapis.com/auth/chat.users.sections',
+						'https://www.googleapis.com/auth/chat.customemojis'
 					]
 				}
 			},
@@ -193,10 +216,15 @@ export default {
 			analytics: {
 				name: 'Google Analytics',
 				scopes: {
-					read: ['https://www.googleapis.com/auth/analytics.readonly'],
+					read: [
+						'https://www.googleapis.com/auth/analytics.readonly',
+						'https://www.googleapis.com/auth/analytics.manage.users.readonly'
+					],
 					write: [
 						'https://www.googleapis.com/auth/analytics',
-						'https://www.googleapis.com/auth/analytics.edit'
+						'https://www.googleapis.com/auth/analytics.edit',
+						'https://www.googleapis.com/auth/analytics.manage.users',
+						'https://www.googleapis.com/auth/analytics.provision'
 					]
 				}
 			},
