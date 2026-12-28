@@ -18,7 +18,7 @@
 		"test": "node --test test/*.test.js"
 	},
 	"dependencies": {
-		"rpc-engine": "^12.1.5"
+		"rpc-engine": "^13.0.0"
 	},
 	"engines": {
 		"node": ">=22.15.0"
