@@ -405,40 +405,20 @@ async function handleMcp (req, res, token, pathname = '/') {
 		return
 	}
 	const rpc = new RpcEngine({
-		objectMode: true,
-		serialize: data => {
-			data = typeof data === 'object' && !data?.jsonrpc
-				? { ...data, jsonrpc: '2.0' }
-				: data
-			return JSON.stringify(data)
-		},
-		send: data => {
-			if (data) {
-				res.statusCode = 200
-				res.setHeader('content-type', 'application/json; charset=utf-8')
-				res.end(data)
-			} else {
-				res.statusCode = 202
-				res.setHeader('content-type', 'application/json; charset=utf-8')
-				res.end(JSON.stringify({ status: 'accepted' }))
-			}
-		},
+		envelope: { jsonrpc: '2.0' },
 		methods: createRpcMethods(session, base)
 	})
 	rpc.addEventListener('error', evt => {
-		if (!res.writableEnded) {
-			sendJson(res, {
-				jsonrpc: '2.0',
-				id: 'id' in parsed ? parsed.id : null,
-				error: {
-					code: evt.code ?? -32600,
-					message: evt.message || 'Invalid Request'
-				}
-			})
-		}
+		if (evt.error && evt.code !== -32601) console.error(evt.error)
 	})
-	await rpc.receive(parsed)
-	if (!res.writableEnded) {
-		rpc.send()
+	const reply = await rpc.handle(parsed)
+	if (reply) {
+		res.statusCode = 200
+		res.setHeader('content-type', 'application/json; charset=utf-8')
+		res.end(JSON.stringify(reply))
+	} else {
+		res.statusCode = 202
+		res.setHeader('content-type', 'application/json; charset=utf-8')
+		res.end(JSON.stringify({ status: 'accepted' }))
 	}
 }
