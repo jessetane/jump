@@ -28,8 +28,8 @@ function isValidProviderId (name) {
 }
 
 function parseProviderTool (toolName) {
-	if (typeof toolName !== 'string' || !toolName.toLowerCase().endsWith('_api')) return null
-	const slug = toolName.slice(0, -4).toLowerCase()
+	if (typeof toolName !== 'string' || !toolName.toLowerCase().endsWith('_http')) return null
+	const slug = toolName.slice(0, -5).toLowerCase()
 	return isValidProviderId(slug) ? slug : null
 }
 

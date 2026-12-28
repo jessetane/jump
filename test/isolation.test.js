@@ -13,8 +13,8 @@ test('admin vs non-admin tool filtering, capability gates, and non-escalation', 
 	db.links.create({ sessionId: worker.id, appId: app.id })
 	const adminToolList = (await req('POST', '/mcp', { token: admin.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })).data.result.tools
 	const workerToolList = (await req('POST', '/mcp', { token: worker.token, body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} } })).data.result.tools
-	assert.deepEqual(adminToolList.map(t => t.name), ['control', 'google_api'])
-	assert.deepEqual(workerToolList.map(t => t.name), ['control', 'google_api'])
+	assert.deepEqual(adminToolList.map(t => t.name), ['control', 'google_http'])
+	assert.deepEqual(workerToolList.map(t => t.name), ['control', 'google_http'])
 	const adminControl = adminToolList.find(t => t.name === 'control')
 	const workerControl = workerToolList.find(t => t.name === 'control')
 	assert.ok(adminControl.inputSchema.properties.action.enum.includes('update_app'))
@@ -175,7 +175,7 @@ test('cross-tenant isolation blocks access to other users sessions, apps, links,
 	assert.equal((await mcp(tenantA.session.token, 'control', { action: 'unlink_app', sessionId: childA.id, appId: tenantB.app.id })).isError, true)
 	assert.equal((await mcp(tenantB.session.token, 'control', { action: 'update_app', appId: tenantA.app.id, name: 'Hijack' })).isError, true)
 	assert.equal((await mcp(tenantB.session.token, 'control', { action: 'share_app', appId: tenantA.app.id, account: 'eve@example.com' })).isError, true)
-	assert.equal((await mcp(tenantB.session.token, 'google_api', { url: 'https://www.googleapis.com/drive/v3/files', app: tenantA.app.id })).isError, true)
+	assert.equal((await mcp(tenantB.session.token, 'google_http', { url: 'https://www.googleapis.com/drive/v3/files', app: tenantA.app.id })).isError, true)
 	assert.equal(db.links.listBySessionId(childA.id).length, 1)
 })
 
@@ -230,12 +230,12 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 			]
 		})).content[0].text).session
 		const danAgentTools = (await req('POST', '/mcp', { token: danAgent.token, body: { jsonrpc: '2.0', id: 20, method: 'tools/list', params: {} } })).data.result.tools
-		const danStripeTool = danAgentTools.find(t => t.name === 'stripe_api')
+		const danStripeTool = danAgentTools.find(t => t.name === 'stripe_http')
 		assert.ok(danStripeTool.description.includes(`id=${shareRes.shareId}`), 'Shared app tools/list exposes shareId')
 		assert.equal(danStripeTool.description.includes(sarahApp.id), false, 'Shared app tools/list must never leak owner upstream appId')
-		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/customers/c1' })).isError, undefined)
-		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/invoices/i1', method: 'POST' })).isError, true, 'Owner ceiling denies POST even if session allows it')
-		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/invoices/i1', method: 'GET' })).isError, true, 'Session policy denies GET /invoices even if owner ceiling allows it')
+		assert.equal((await mcp(danAgent.token, 'stripe_http', { url: '/v1/customers/c1' })).isError, undefined)
+		assert.equal((await mcp(danAgent.token, 'stripe_http', { url: '/v1/invoices/i1', method: 'POST' })).isError, true, 'Owner ceiling denies POST even if session allows it')
+		assert.equal((await mcp(danAgent.token, 'stripe_http', { url: '/v1/invoices/i1', method: 'GET' })).isError, true, 'Session policy denies GET /invoices even if owner ceiling allows it')
 		const ownerIdProbe = await mcp(danAgent.token, 'control', { action: 'create_session', linkAppIds: [sarahApp.id] })
 		assert.equal(ownerIdProbe.isError, true, 'Shared app recipient must not mint child session via owner appId')
 		assert.match(ownerIdProbe.content[0].text, /not linked to this session/)
@@ -244,7 +244,7 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		const danLogs = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_logs' })).content[0].text).logs
 		assert.ok(danLogs.every(l => l.appId === shareRes.shareId), 'Recipient logs expose shareId and never owner appId')
 		assert.equal(JSON.parse((await mcp(danAdmin.token, 'control', { action: 'list_logs', appId: sarahApp.id })).content[0].text).logs.length, 0)
-		assert.equal((await mcp(danAgent.token, 'stripe_api', { url: '/v1/customers/c1', app: sarahApp.id })).isError, true, 'Owner upstream appId must be rejected on shared app proxy')
+		assert.equal((await mcp(danAgent.token, 'stripe_http', { url: '/v1/customers/c1', app: sarahApp.id })).isError, true, 'Owner upstream appId must be rejected on shared app proxy')
 		assert.equal((await req('GET', '/api/stripe/v1/customers/c1', { token: danAgent.token, headers: { 'x-upstream-app': sarahApp.id } })).status, 404)
 		db.logins.upsert({ userId: dan.id, provider: 'github', account: 'dan-public-handle' })
 		const privApp = JSON.parse((await mcp(sarah.session.token, 'control', {
@@ -261,13 +261,13 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 				policy: [{ action: 'allow', methods: ['GET'] }]
 			})).content[0].text)
 			const danPubSess = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'create_session', linkAppIds: [privShare.shareId] })).content[0].text).session
-			await mcp(danPubSess.token, 'stripe_api', { url: '/v1/customers/priv' })
+			await mcp(danPubSess.token, 'stripe_http', { url: '/v1/customers/priv' })
 			const danMultiSess = JSON.parse((await mcp(danAdmin.token, 'control', { action: 'create_session', linkAppIds: [privShare.shareId, shareRes.shareId] })).content[0].text).session
-			const multiShareErr = await mcp(danMultiSess.token, 'stripe_api', { url: '/v1/customers/priv' })
+			const multiShareErr = await mcp(danMultiSess.token, 'stripe_http', { url: '/v1/customers/priv' })
 			assert.equal(multiShareErr.isError, true)
 			assert.ok(multiShareErr.content[0].text.includes(`id=${privShare.shareId}`) && multiShareErr.content[0].text.includes(`id=${shareRes.shareId}`))
 			assert.equal(multiShareErr.content[0].text.includes(privApp.id) || multiShareErr.content[0].text.includes(sarahApp.id), false, 'Multi-share ambiguity error must never leak owner appIds')
-			assert.equal((await mcp(danMultiSess.token, 'stripe_api', { url: '/v1/customers/priv', app: privShare.shareId })).isError, undefined)
+			assert.equal((await mcp(danMultiSess.token, 'stripe_http', { url: '/v1/customers/priv', app: privShare.shareId })).isError, undefined)
 			db.sessions.remove(danMultiSess.id)
 			const ownerPrivLogs = (await mcp(sarah.session.token, 'control', { action: 'list_logs', appId: privApp.id })).content[0].text
 			assert.equal(ownerPrivLogs.includes('dan-share@acme.com'), false, 'Owner audit logs must not deanonymize recipient primary email across secondary handles')
@@ -293,7 +293,7 @@ test('shared apps: pending shares without stub users, ceiling policy intersectio
 		const gShare = JSON.parse((await mcp(sarah.session.token, 'control', { action: 'share_app', appId: expiredG.id, account: 'dan-share@acme.com' })).content[0].text)
 		await mcp(danAdmin.token, 'control', { action: 'link_app', sessionId: danAgent.id, appId: gShare.shareId })
 		await withMockFetch(() => Response.json({ error: 'invalid_grant' }, { status: 400 }), async () => {
-			const failRes = await mcp(danAgent.token, 'google_api', { url: 'https://www.googleapis.com/drive/v3/files' })
+			const failRes = await mcp(danAgent.token, 'google_http', { url: 'https://www.googleapis.com/drive/v3/files' })
 			assert.equal(failRes.isError, true)
 			assert.equal(failRes.content[0].text.includes(expiredG.id), false, 'Shared refresh error never exposes owner upstreamApp.id')
 			assert.doesNotMatch(failRes.content[0].text, /reauth_app_id/)
@@ -525,8 +525,8 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 				{ action: 'allow', methods: ['POST', 'GET', 'DELETE'], path: '/v1/**' }
 			]
 		})).content[0].text).session
-		assert.equal((await mcp(worker.token, 'stripe_api', { url: '/v1/charges' })).isError, undefined)
-		const appDeniedDel = await mcp(worker.token, 'stripe_api', { url: '/v1/charges/ch_1', method: 'DELETE' })
+		assert.equal((await mcp(worker.token, 'stripe_http', { url: '/v1/charges' })).isError, undefined)
+		const appDeniedDel = await mcp(worker.token, 'stripe_http', { url: '/v1/charges/ch_1', method: 'DELETE' })
 		assert.equal(appDeniedDel.isError, true)
 		assert.match(appDeniedDel.content[0].text, /Deletes blocked on app/)
 		const appDeniedHttpBody = await req('POST', '/api/stripe/v1/customers', {
@@ -535,13 +535,13 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 			body: JSON.stringify({ dangerous: true })
 		})
 		assert.equal(appDeniedHttpBody.status, 403)
-		const appDeniedOutside = await mcp(worker.token, 'stripe_api', { url: '/v2/other' })
+		const appDeniedOutside = await mcp(worker.token, 'stripe_http', { url: '/v2/other' })
 		assert.equal(appDeniedOutside.isError, true)
-		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/customers/c_1', method: 'POST', body: { dangerous: false } })).isError, undefined)
-		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/customers/c_1', method: 'POST', body: { dangerous: true } })).isError, true, 'App policy blocks body even when share and link allow')
-		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/customers/c_1', method: 'DELETE' })).isError, true, 'App policy blocks DELETE even when share and link allow')
-		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/charges', method: 'GET' })).isError, true, 'Share policy still blocks /v1/charges even when app allows')
-		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/customers/secret/1', method: 'GET' })).isError, true, 'Link policy still blocks /v1/customers/secret/**')
+		assert.equal((await mcp(recipWorker.token, 'stripe_http', { url: '/v1/customers/c_1', method: 'POST', body: { dangerous: false } })).isError, undefined)
+		assert.equal((await mcp(recipWorker.token, 'stripe_http', { url: '/v1/customers/c_1', method: 'POST', body: { dangerous: true } })).isError, true, 'App policy blocks body even when share and link allow')
+		assert.equal((await mcp(recipWorker.token, 'stripe_http', { url: '/v1/customers/c_1', method: 'DELETE' })).isError, true, 'App policy blocks DELETE even when share and link allow')
+		assert.equal((await mcp(recipWorker.token, 'stripe_http', { url: '/v1/charges', method: 'GET' })).isError, true, 'Share policy still blocks /v1/charges even when app allows')
+		assert.equal((await mcp(recipWorker.token, 'stripe_http', { url: '/v1/customers/secret/1', method: 'GET' })).isError, true, 'Link policy still blocks /v1/customers/secret/**')
 		const ownerApps = JSON.parse((await mcp(owner.session.token, 'control', { action: 'list_apps' })).content[0].text).apps
 		assert.deepEqual(ownerApps.find(a => a.id === inlineStatic.id).policy, appPolicy)
 		const recipApps = JSON.parse((await mcp(recip.session.token, 'control', { action: 'list_apps' })).content[0].text).apps
@@ -578,7 +578,7 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		const cleared = await req('PATCH', `/api/apps/${inlineStatic.id}`, { token: owner.session.token, body: { policy: null } })
 		assert.equal(cleared.status, 200)
 		assert.equal(cleared.data.app.policy, null)
-		assert.equal((await mcp(worker.token, 'stripe_api', { url: '/v1/charges/ch_1', method: 'DELETE' })).isError, undefined, 'Clearing app policy lifts block immediately')
+		assert.equal((await mcp(worker.token, 'stripe_http', { url: '/v1/charges/ch_1', method: 'DELETE' })).isError, undefined, 'Clearing app policy lifts block immediately')
 		const oauthPolicy = [{ action: 'allow', methods: ['GET'], origin: 'https://www.googleapis.com', path: '/drive/**' }]
 		const oauthConnect = JSON.parse((await mcp(owner.session.token, 'control', {
 			action: 'connect_app',
@@ -646,7 +646,7 @@ test('app-level policies compose across connect_app, update_app, shares, and lin
 		assert.equal(clearedShare.policy, null, 'share_app supports clearing share policy with null')
 		const clearedShareSession = JSON.parse((await mcp(recip.session.token, 'control', { action: 'get_session', sessionId: recipWorker.id })).content[0].text).session
 		assert.equal('sharePolicy' in clearedShareSession.apps[0], false)
-		assert.equal((await mcp(recipWorker.token, 'stripe_api', { url: '/v1/charges', method: 'GET' })).isError, undefined, 'Clearing share policy lifts share block immediately while app and link allow')
+		assert.equal((await mcp(recipWorker.token, 'stripe_http', { url: '/v1/charges', method: 'GET' })).isError, undefined, 'Clearing share policy lifts share block immediately while app and link allow')
 	})
 })
 
@@ -713,7 +713,7 @@ test('get_app and GET /api/apps/:id enforce session-link, audit, shareId isolati
 	assert.equal(recipAuditorShared.data.app.docs, 'Fulcrum endpoint guide')
 	assert.equal(JSON.stringify(recipAuditorShared.data).includes(linkedOwned.id), false, 'audit get_app on shareId must never leak owner appId')
 	const recipTools = (await req('POST', '/mcp', { token: recipWorker.token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } })).data.result.tools
-	const sharedFulcrumTool = recipTools.find(t => t.name === 'fulcrum_api')
+	const sharedFulcrumTool = recipTools.find(t => t.name === 'fulcrum_http')
 	assert.ok(sharedFulcrumTool.description.includes('hasDocs'))
 	assert.ok(sharedFulcrumTool.description.includes('control({ action: "get_app", appId })'))
 	const auditorShared = await req('GET', `/api/apps/${linkedOwned.id}`, { token: auditor.token })

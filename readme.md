@@ -7,7 +7,7 @@ Giving agents access to APIs usually means installing or writing bespoke scripts
 ## How
 
 * **Client sessions** - Sign in from an MCP client via OAuth (or a local bootstrap token). Mint revocable / non-admin sessions for other agents and scripts.
-* **Upstream apps** - Each linked provider exposes one `<provider>_api` MCP tool:
+* **Upstream apps** - Each linked provider exposes one `<provider>_http` MCP tool:
 	* **OAuth** - Ships with built-in configs in [`providers/`](providers); adding a new one is trivial (patches welcome).
 	* **Static credentials** - Any HTTPS API at runtime using `Bearer`, `Basic`, custom HTTP `headers`, or `query` parameters.
 * **Code mode** - Agents reach for scripts automatically on loops, bulk queries, and large payloads. `jump` enables the handoff with its streaming proxy and short-lived, policy-scoped bearer tokens.
@@ -133,7 +133,7 @@ const { session } = core.api.users.createSession({ userId: user.id, name: 'Runti
 
 ### MCP
 
-* `<provider>_api({ url, method?, body?, headers?, app? })` - Proxies an HTTP request to a linked upstream app.
+* `<provider>_http({ url, method?, body?, headers?, app? })` - Proxies an HTTP request to a linked upstream app.
 * `control({ action, ... })` - Manages sessions, apps, shares, links, logins and usage logs. Actions are filtered by session capabilities (`[]` default worker for self/child session management and code mode, `["audit"]` for read-only visibility into sessions, apps and logs, `["admin"]` for full control):
 	* `whoami` - Current user, linked logins, session info and linked apps (shell-only).
 	* `list_sessions` - List active sessions (all sessions with `audit`/`admin`, or own + child sessions otherwise).
@@ -212,7 +212,7 @@ GET    /api/logs                                # list usage logs (sessionId, ap
 ALL    /api/:provider/*                         # streaming http proxy
 ```
 
-`ALL /api/:provider/*` is the streaming HTTP interface for scripting, code mode, etc. Send `Authorization: Bearer <token>` (using a session or scoped `create_session` token) and append the same relative or full `url` and query string you would pass to `<provider>_api`. Pass `X-Upstream-App: <id>` (stripped before forwarding) when multiple apps share a provider.
+`ALL /api/:provider/*` is the streaming HTTP interface for scripting, code mode, etc. Send `Authorization: Bearer <token>` (using a session or scoped `create_session` token) and append the same relative or full `url` and query string you would pass to `<provider>_http`. Pass `X-Upstream-App: <id>` (stripped before forwarding) when multiple apps share a provider.
 
 For browser and OAuth connect flows (not inline static `credentials`), `POST /api/apps` also accepts a relative `returnUrl` (must start with `/`, rejecting `//` and `/\`). After credential submission, `POST /apps/connect` echoes `returnUrl` in its JSON response (and the browser form navigates to it), while `GET /oauth/callback` redirects to it with `302` (appending `?error=<error>` when upstream omits `code`, e.g. on cancellation, while keeping the setup code valid for retry).
 

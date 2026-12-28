@@ -72,7 +72,7 @@
 				<div class="form-group">
 					<label for="provider">Provider</label>
 					<input type="text" id="provider" name="provider" placeholder="e.g. stripe, openai, anthropic" pattern="[a-zA-Z0-9_-]+" required>
-					<div class="hint" id="provider-hint">Sets the MCP tool name (&lt;provider&gt;_api)</div>
+					<div class="hint" id="provider-hint">Sets the MCP tool name (&lt;provider&gt;_http)</div>
 				</div>
 				<div class="form-group">
 					<label for="app-name">App Name (optional)</label>
@@ -155,8 +155,8 @@
 			function updateProviderHint () {
 				const slug = document.getElementById('provider').value.trim().toLowerCase()
 				document.getElementById('provider-hint').textContent = slug
-					? `Exposes tool "${slug}_api" and route "/api/${slug}/*"`
-					: 'Sets the MCP tool name (<provider>_api)'
+					? `Exposes tool "${slug}_http" and route "/api/${slug}/*"`
+					: 'Sets the MCP tool name (<provider>_http)'
 			}
 
 			function setAuthMode (mode) {

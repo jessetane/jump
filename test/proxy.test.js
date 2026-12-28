@@ -124,7 +124,7 @@ test('socket-pinned single-lookup DNS resolution blocks private answers and defe
 					const provider = `ssrf_${idx}`
 					const app = db.apps.create({ userId: user.id, provider, type: 'static', baseUrl: `https://${host}:${tlsPort}`, credentials: { headers: { authorization: 'Bearer sk' } } })
 					db.links.create({ sessionId: session.id, appId: app.id })
-					assert.equal((await mcp(session.token, `${provider}_api`, { url: '/v1/data' })).isError, true)
+					assert.equal((await mcp(session.token, `${provider}_http`, { url: '/v1/data' })).isError, true)
 					assert.equal((await req('GET', `/api/${provider}/v1/data`, { token: session.token })).status, 403)
 				}
 				assert.deepEqual(dialedIps, [], 'No TCP socket may dial on blocked DNS answers')
@@ -132,22 +132,22 @@ test('socket-pinned single-lookup DNS resolution blocks private answers and defe
 				const pubApp = db.apps.create({ userId: user.id, provider: 'ssrf_pub', type: 'static', baseUrl: `https://public.example.test:${tlsPort}`, credentials: { headers: { authorization: 'Bearer sk_pub' } } })
 				db.links.create({ sessionId: session.id, appId: pubApp.id })
 				lookupCounts.clear()
-				const okPubRes = await mcp(session.token, 'ssrf_pub_api', { url: '/v1/ok', headers: { host: 'evil.com', 'transfer-encoding': 'chunked' } })
+				const okPubRes = await mcp(session.token, 'ssrf_pub_http', { url: '/v1/ok', headers: { host: 'evil.com', 'transfer-encoding': 'chunked' } })
 				assert.equal(okPubRes.isError, undefined)
 				assert.deepEqual(JSON.parse(okPubRes.content[0].text), { ok: true, sni: 'public.example.test', host: `public.example.test:${tlsPort}`, te: null })
 				assert.equal(lookupCounts.get('public.example.test'), 1)
-				assert.equal((await mcp(session.token, 'ssrf_pub_api', { url: '/bounce-to-cgnat' })).isError, true)
+				assert.equal((await mcp(session.token, 'ssrf_pub_http', { url: '/bounce-to-cgnat' })).isError, true)
 				const ip4App = db.apps.create({ userId: user.id, provider: 'ssrf_ip4', type: 'static', baseUrl: `https://${VIRTUAL_UPSTREAM_IP}:${tlsPort}`, credentials: { headers: { authorization: 'Bearer sk_ip4' } } })
 				db.links.create({ sessionId: session.id, appId: ip4App.id })
 				dialedIps.length = 0
-				assert.equal((await mcp(session.token, 'ssrf_ip4_api', { url: '/v1/ip4' })).isError, undefined)
+				assert.equal((await mcp(session.token, 'ssrf_ip4_http', { url: '/v1/ip4' })).isError, undefined)
 				assert.deepEqual(dialedIps, [VIRTUAL_UPSTREAM_IP])
 				const rebindApp = db.apps.create({ userId: user.id, provider: 'ssrf_rebind', type: 'static', baseUrl: `https://rebind.example.test:${tlsPort}`, credentials: { headers: { authorization: 'Bearer sk_rebind' } } })
 				db.links.create({ sessionId: session.id, appId: rebindApp.id })
 				dialedIps.length = 0
-				assert.equal((await mcp(session.token, 'ssrf_rebind_api', { url: '/v1/first' })).isError, undefined)
+				assert.equal((await mcp(session.token, 'ssrf_rebind_http', { url: '/v1/first' })).isError, undefined)
 				assert.equal(lookupCounts.get('rebind.example.test'), 1, 'Exact 1 lookup on first request prevents 2nd-lookup TOCTOU')
-				assert.equal((await mcp(session.token, 'ssrf_rebind_api', { url: '/v1/second' })).isError, true)
+				assert.equal((await mcp(session.token, 'ssrf_rebind_http', { url: '/v1/second' })).isError, true)
 				assert.equal(loopbackTrapHits, 0)
 			})
 		})
@@ -317,46 +317,46 @@ test('upstream redirects validate targets, strip headers/query secrets cross-ori
 				credentials: { query: { ApiKey: qSecret } }
 			})
 			db.links.create({ sessionId: session.id, appId: qApp.id, policy: [{ action: 'allow', path: '/qauth/**' }] })
-			const okDl = await mcp(session.token, 'github_api', { url: '/repos/acme/tarball' })
+			const okDl = await mcp(session.token, 'github_http', { url: '/repos/acme/tarball' })
 			assert.equal(Buffer.from(JSON.parse(okDl.content[0].text).data, 'base64').toString('utf8'), 'archive-bytes')
 			assert.equal(cdnReceived[0].headers.authorization, undefined)
 			assert.equal(cdnReceived[0].headers['x-tenant'], undefined)
 			assert.equal(cdnReceived[0].headers.cookie, undefined)
 			const httpRedirect = await req('GET', '/api/github/repos/acme/tarball', { token: session.token, redirect: 'manual' })
 			assert.equal(httpRedirect.status, 302)
-			assert.equal((await mcp(session.token, 'github_api', { url: '/public/bounce-admin' })).isError, true, 'Same-origin redirect re-checks policy')
-			const bounceBack = JSON.parse((await mcp(session.token, 'github_api', { url: '/bounce-back-auth' })).content[0].text)
+			assert.equal((await mcp(session.token, 'github_http', { url: '/public/bounce-admin' })).isError, true, 'Same-origin redirect re-checks policy')
+			const bounceBack = JSON.parse((await mcp(session.token, 'github_http', { url: '/bounce-back-auth' })).content[0].text)
 			assert.equal(bounceBack.auth, null, 'Off-origin then back-origin redirect must not re-attach auth')
 			assert.equal(bounceBack.cookie, null, 'Off-origin then back-origin redirect must not re-attach cookie')
 			cdnReceived.length = 0
-			assert.equal((await mcp(session.token, 'github_api', { url: '/post-303', method: 'POST', body: { a: 1 } })).isError, undefined)
+			assert.equal((await mcp(session.token, 'github_http', { url: '/post-303', method: 'POST', body: { a: 1 } })).isError, undefined)
 			assert.equal(cdnReceived[0].method, 'GET')
 			assert.equal(cdnReceived[0].headers['content-type'], undefined)
 			assert.equal(cdnReceived[0].body, '')
 			cdnReceived.length = 0
-			assert.equal((await mcp(session.token, 'github_api', { url: '/post-302', method: 'POST', body: { a: 1 } })).isError, undefined)
+			assert.equal((await mcp(session.token, 'github_http', { url: '/post-302', method: 'POST', body: { a: 1 } })).isError, undefined)
 			assert.equal(cdnReceived[0].method, 'GET')
 			assert.equal(cdnReceived[0].headers['content-type'], undefined)
 			assert.equal(cdnReceived[0].body, '')
-			const ok307 = await mcp(session.token, 'github_api', { url: '/post-307', method: 'POST', body: { forbidden: false } })
+			const ok307 = await mcp(session.token, 'github_http', { url: '/post-307', method: 'POST', body: { forbidden: false } })
 			assert.equal(ok307.isError, undefined)
 			assert.deepEqual(JSON.parse(ok307.content[0].text), { method: 'POST', body: '{"forbidden":false}' })
-			assert.equal((await mcp(session.token, 'github_api', { url: '/post-307', method: 'POST', body: { forbidden: true } })).isError, true, '307 same-origin redirect preserves POST body for policy re-check')
+			assert.equal((await mcp(session.token, 'github_http', { url: '/post-307', method: 'POST', body: { forbidden: true } })).isError, true, '307 same-origin redirect preserves POST body for policy re-check')
 			cdnReceived.length = 0
-			assert.equal((await mcp(session.token, 'github_api', { url: '/post-308-cdn', method: 'POST', body: { keep: 1 } })).isError, undefined)
+			assert.equal((await mcp(session.token, 'github_http', { url: '/post-308-cdn', method: 'POST', body: { keep: 1 } })).isError, undefined)
 			assert.equal(cdnReceived[0].method, 'POST')
 			assert.equal(cdnReceived[0].body, '{"keep":1}')
 			assert.equal(cdnReceived[0].headers.authorization, undefined)
-			assert.equal((await mcp(session.token, 'github_api', { url: '/ssrf-meta' })).isError, true)
-			const userinfoRes = await mcp(session.token, 'github_api', { url: '/userinfo-hop' })
+			assert.equal((await mcp(session.token, 'github_http', { url: '/ssrf-meta' })).isError, true)
+			const userinfoRes = await mcp(session.token, 'github_http', { url: '/userinfo-hop' })
 			assert.equal(userinfoRes.isError, true)
 			assert.equal(userinfoRes.content[0].text.includes('secret'), false)
-			assert.equal((await mcp(session.token, 'github_api', { url: '/loop' })).isError, true)
-			assert.equal(JSON.parse((await mcp(session.token, 'namecheap_api', { url: '/qauth/start' })).content[0].text).url, `/qauth/dest?page=2&ApiKey=${qSecret}`)
+			assert.equal((await mcp(session.token, 'github_http', { url: '/loop' })).isError, true)
+			assert.equal(JSON.parse((await mcp(session.token, 'namecheap_http', { url: '/qauth/start' })).content[0].text).url, `/qauth/dest?page=2&ApiKey=${qSecret}`)
 			cdnReceived.length = 0
-			assert.equal((await mcp(session.token, 'namecheap_api', { url: '/qauth/cdn' })).isError, undefined)
+			assert.equal((await mcp(session.token, 'namecheap_http', { url: '/qauth/cdn' })).isError, undefined)
 			assert.equal(cdnReceived[0].url.includes(qSecret), false)
-			assert.equal(JSON.parse((await mcp(session.token, 'namecheap_api', { url: '/qauth/bounce' })).content[0].text).url, '/qauth/dest?page=9')
+			assert.equal(JSON.parse((await mcp(session.token, 'namecheap_http', { url: '/qauth/bounce' })).content[0].text).url, '/qauth/dest?page=9')
 			const rawRel = await req('GET', '/api/namecheap/qauth/raw-rel', { token: session.token, redirect: 'manual' })
 			assert.equal(rawRel.status, 302)
 			assert.equal(rawRel.headers.get('location'), '/v2/next?ok=1#sec')
@@ -527,15 +527,15 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 			const { user, session } = createTestSession({ account: 'stream@example.com', capabilities: ['admin'], withApp: false })
 			const app = db.apps.create({ userId: user.id, provider: 'comp', type: 'static', baseUrl: upstreamUrl, credentials: { headers: { authorization: 'Bearer sk_comp' } } })
 			db.links.create({ sessionId: session.id, appId: app.id })
-			assert.deepEqual(JSON.parse((await mcp(session.token, 'comp_api', { url: '/gzip', headers: { 'accept-encoding': 'bogus' } })).content[0].text), { ok: 'gz' })
+			assert.deepEqual(JSON.parse((await mcp(session.token, 'comp_http', { url: '/gzip', headers: { 'accept-encoding': 'bogus' } })).content[0].text), { ok: 'gz' })
 			assert.equal(lastAcceptEnc, 'gzip, br, zstd')
-			assert.deepEqual(JSON.parse((await mcp(session.token, 'comp_api', { url: '/zstd' })).content[0].text), { ok: 'zstd' })
-			assert.equal((await mcp(session.token, 'comp_api', { url: '/empty-204-gzip', method: 'DELETE' })).isError, undefined)
-			const imgRes = await mcp(session.token, 'comp_api', { url: '/image-png' })
+			assert.deepEqual(JSON.parse((await mcp(session.token, 'comp_http', { url: '/zstd' })).content[0].text), { ok: 'zstd' })
+			assert.equal((await mcp(session.token, 'comp_http', { url: '/empty-204-gzip', method: 'DELETE' })).isError, undefined)
+			const imgRes = await mcp(session.token, 'comp_http', { url: '/image-png' })
 			assert.deepEqual(imgRes.content[0], { type: 'image', mimeType: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64') })
-			assert.equal((await mcp(session.token, 'comp_api', { url: '/latin1' })).content[0].text, 'Café')
-			assert.equal((await mcp(session.token, 'comp_api', { url: '/bomb' })).isError, true)
-			const mcp500 = await mcp(session.token, 'comp_api', { url: '/upstream-500' })
+			assert.equal((await mcp(session.token, 'comp_http', { url: '/latin1' })).content[0].text, 'Café')
+			assert.equal((await mcp(session.token, 'comp_http', { url: '/bomb' })).isError, true)
+			const mcp500 = await mcp(session.token, 'comp_http', { url: '/upstream-500' })
 			assert.equal(mcp500.isError, true)
 			assert.equal(mcp500.content[0].text, 'Comp API Error (500): {"error":"upstream crash"}')
 			const http500 = await req('GET', '/api/comp/upstream-500', { token: session.token })
@@ -545,8 +545,8 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 			const bin400 = await req('GET', '/api/comp/binary-400', { token: session.token })
 			assert.equal(bin400.status, 400)
 			assert.equal(db.logs.listByUserId(user.id, { provider: 'comp' }).find(l => l.url.endsWith('/binary-400')).error, 'HTTP 400')
-			assert.equal((await mcp(session.token, 'comp_api', { url: '/ws-upgrade' })).isError, true)
-			assert.equal((await mcp(session.token, 'comp_api', { url: '/gzip', method: 'CONNECT' })).isError, true)
+			assert.equal((await mcp(session.token, 'comp_http', { url: '/ws-upgrade' })).isError, true)
+			assert.equal((await mcp(session.token, 'comp_http', { url: '/gzip', method: 'CONNECT' })).isError, true)
 			const httpLarge = await fetch(`${baseUrl()}/api/comp/large-stream`, { headers: { authorization: `Bearer ${session.token}` } })
 			assert.equal(httpLarge.status, 200)
 			assert.equal((await httpLarge.arrayBuffer()).byteLength, 1536 * 1024)
@@ -554,8 +554,8 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 			assert.equal(httpLarge.headers.get('x-content-type-options'), 'nosniff')
 			assert.equal(httpLarge.headers.get('content-security-policy'), 'sandbox')
 			assert.equal((await req('HEAD', '/api/comp/large-stream', { token: session.token })).status, 200)
-			assert.equal((await mcp(session.token, 'comp_api', { url: '/large-stream', method: 'HEAD' })).isError, undefined)
-			assert.equal((await mcp(session.token, 'comp_api', { url: '/large-stream', method: 'GET' })).isError, true)
+			assert.equal((await mcp(session.token, 'comp_http', { url: '/large-stream', method: 'HEAD' })).isError, undefined)
+			assert.equal((await mcp(session.token, 'comp_http', { url: '/large-stream', method: 'GET' })).isError, true)
 			const resetRes = await req('GET', '/api/comp/pre-byte-reset', { token: session.token })
 			assert.equal(resetRes.status, 502)
 			assert.equal(resetRes.headers.get('content-encoding'), null)
@@ -740,7 +740,7 @@ test('MCP buffered decompression/limits vs HTTP streaming, body-inspection guard
 				const trickle = await req('GET', '/api/comp/active-trickle', { token: session.token })
 				assert.equal(trickle.status, 200)
 				assert.equal(trickle.text, 'p0;p1;p2;p3;')
-				assert.equal((await mcp(session.token, 'comp_api', { url: '/hung-silence' })).isError, true)
+				assert.equal((await mcp(session.token, 'comp_http', { url: '/hung-silence' })).isError, true)
 			})
 		})
 	})
@@ -760,7 +760,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		const { user, session } = createTestSession({ account: 'creds-proxy@example.com', capabilities: ['admin'], withApp: false })
 		const basicApp = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'mailgun', credentials: { basic: 'api:key-mg' }, baseUrl: upstreamUrl })).content[0].text).app
 		await mcp(session.token, 'control', { action: 'link_app', sessionId: session.id, appId: basicApp.id })
-		await mcp(session.token, 'mailgun_api', {
+		await mcp(session.token, 'mailgun_http', {
 			url: '/v3/messages',
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Bearer spoof' },
@@ -770,14 +770,14 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		assert.equal(captured.at(-1).body, 'from=a%40b.com&tag=x&tag=y&vars=%7B%22plan%22%3A%22pro%22%7D')
 		const scopedCt = db.sessions.create({ userId: user.id, capabilities: [] })
 		db.links.create({ sessionId: scopedCt.id, appId: basicApp.id, policy: [{ action: 'deny', methods: ['POST'], body: { tag: 'evil' }, bodyType: 'form' }, { action: 'allow', methods: ['POST'], path: '/v3/messages' }] })
-		const ctDiffBlocked = await mcp(scopedCt.token, 'mailgun_api', {
+		const ctDiffBlocked = await mcp(scopedCt.token, 'mailgun_http', {
 			url: '/v3/messages',
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
 			body: { tag: 'evil' }
 		})
 		assert.equal(ctDiffBlocked.isError, true, 'Mixed-case Content-Type cannot bypass form body policy')
-		await mcp(session.token, 'mailgun_api', { url: '/v3/get-strip', method: 'GET', body: { unwanted: 1 } })
+		await mcp(session.token, 'mailgun_http', { url: '/v3/get-strip', method: 'GET', body: { unwanted: 1 } })
 		assert.equal(captured.at(-1).body, '', 'GET strips body')
 		assert.equal(captured.at(-1).headers['content-type'], undefined)
 		const notionConnect = await mcp(session.token, 'control', {
@@ -793,7 +793,7 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		assert.equal(notionConnect.isError, undefined, notionConnect.content[0].text)
 		const notionApp = JSON.parse(notionConnect.content[0].text).app
 		await mcp(session.token, 'control', { action: 'link_app', sessionId: session.id, appId: notionApp.id })
-		const notionMcp = await mcp(session.token, 'notion_api', {
+		const notionMcp = await mcp(session.token, 'notion_http', {
 			url: '/v1/pages?WORKspace=spoof&apikey=spoof&page=1',
 			headers: { 'notion-version': '1999', authorization: 'Bearer spoof' }
 		})
@@ -822,11 +822,11 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		assert.deepEqual(db.apps.get(notionApp.id).credentials.query, { api_key: 'replaced_only' })
 		const colonBearer = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'colon_b', credentials: 'part1:part2', baseUrl: upstreamUrl })).content[0].text).app
 		db.links.create({ sessionId: session.id, appId: colonBearer.id })
-		await mcp(session.token, 'colon_b_api', { url: '/c' })
+		await mcp(session.token, 'colon_b_http', { url: '/c' })
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer part1:part2', 'String credentials with colon stay Bearer')
 		const cookieApp = JSON.parse((await mcp(session.token, 'control', { action: 'connect_app', provider: 'cookie_api', credentials: { headers: { cookie: 'session=cookie_secret_99; theme=dark' } }, baseUrl: upstreamUrl })).content[0].text).app
 		db.links.create({ sessionId: session.id, appId: cookieApp.id })
-		assert.equal((await mcp(session.token, 'cookie_api_api', { url: '/c', headers: { cookie: 'spoof=1' } })).isError, undefined)
+		assert.equal((await mcp(session.token, 'cookie_api_http', { url: '/c', headers: { cookie: 'spoof=1' } })).isError, undefined)
 		assert.equal(captured.at(-1).headers.cookie, 'session=cookie_secret_99; theme=dark')
 		assert.equal((await req('GET', '/api/cookie_api/c', { token: session.token, headers: { cookie: 'caller=evil' } })).status, 200)
 		assert.equal(captured.at(-1).headers.cookie, 'session=cookie_secret_99; theme=dark')
@@ -837,14 +837,14 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		db.links.create({ sessionId: session.id, appId: m1.id, policy: [{ action: 'allow', path: '/p/**' }] })
 		db.links.create({ sessionId: session.id, appId: m2.id, policy: [{ action: 'allow', path: '/w/**' }] })
 		db.links.create({ sessionId: session.id, appId: m3.id, policy: [{ action: 'allow', path: '/b/**' }] })
-		assert.equal((await mcp(session.token, 'stripe_api', { url: '/p/1' })).isError, true, 'Multiple linked apps without app param fails')
-		assert.equal((await mcp(session.token, 'stripe_api', { url: '/w/1', app: 'w@example.com' })).isError, true, 'Non-ID account selector rejected')
-		assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: 'billing' })).isError, true, 'Non-ID name selector rejected')
-		assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
+		assert.equal((await mcp(session.token, 'stripe_http', { url: '/p/1' })).isError, true, 'Multiple linked apps without app param fails')
+		assert.equal((await mcp(session.token, 'stripe_http', { url: '/w/1', app: 'w@example.com' })).isError, true, 'Non-ID account selector rejected')
+		assert.equal((await mcp(session.token, 'stripe_http', { url: '/b/1', app: 'billing' })).isError, true, 'Non-ID name selector rejected')
+		assert.equal((await mcp(session.token, 'stripe_http', { url: '/b/1', app: m3.id })).isError, undefined)
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer sk_3')
-		assert.equal((await mcp(session.token, 'stripe_api', { url: '/p/1', app: m1.id })).isError, undefined)
+		assert.equal((await mcp(session.token, 'stripe_http', { url: '/p/1', app: m1.id })).isError, undefined)
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer sk_1')
-		assert.equal((await mcp(session.token, 'stripe_api', { url: '/p/1', app: 'non-existent' })).isError, true)
+		assert.equal((await mcp(session.token, 'stripe_http', { url: '/p/1', app: 'non-existent' })).isError, true)
 		assert.equal((await req('GET', '/api/stripe/p/1', { token: session.token })).status, 400)
 		assert.equal((await req('GET', '/api/stripe/p/1', { token: session.token, headers: { 'x-upstream-app': 'non-existent' } })).status, 404)
 		assert.equal((await req('GET', '/api/stripe/b/1', { token: session.token, headers: { 'x-upstream-app': 'billing' } })).status, 404)
@@ -861,14 +861,14 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		assert.equal(httpOpts.status, 200)
 		assert.equal(captured.at(-1).method, 'OPTIONS')
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer sk_3')
-		assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
+		assert.equal((await mcp(session.token, 'stripe_http', { url: '/b/1', app: m3.id })).isError, undefined)
 		assert.equal(captured.at(-1).headers['user-agent'], 'app-test')
 		await withEnv({ USER_AGENT: 'custom-agent/2.0' }, async () => {
-			assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
+			assert.equal((await mcp(session.token, 'stripe_http', { url: '/b/1', app: m3.id })).isError, undefined)
 			assert.equal(captured.at(-1).headers['user-agent'], 'custom-agent/2.0')
 		})
 		await withEnv({ USER_AGENT: undefined }, async () => {
-			assert.equal((await mcp(session.token, 'stripe_api', { url: '/b/1', app: m3.id })).isError, undefined)
+			assert.equal((await mcp(session.token, 'stripe_http', { url: '/b/1', app: m3.id })).isError, undefined)
 			assert.equal(captured.at(-1).headers['user-agent'], utilMod.APP_NAME)
 		})
 		const mixedSess = db.sessions.create({ userId: session.userId, capabilities: [] })
@@ -876,23 +876,23 @@ test('structured credentials attachment, header hygiene, unit replacement, and a
 		const ghEnterprise = db.apps.create({ userId: session.userId, provider: 'github', type: 'static', name: 'GHE', baseUrl: upstreamUrl, credentials: { headers: { authorization: 'Bearer ghp_enterprise' } } })
 		db.links.create({ sessionId: mixedSess.id, appId: ghPersonal.id })
 		db.links.create({ sessionId: mixedSess.id, appId: ghEnterprise.id })
-		assert.equal((await mcp(mixedSess.token, 'github_api', { url: '/user' })).isError, true, 'Mixed OAuth and static apps on same provider require explicit app selector')
-		assert.equal((await mcp(mixedSess.token, 'github_api', { url: '/user', app: ghEnterprise.id })).isError, undefined)
+		assert.equal((await mcp(mixedSess.token, 'github_http', { url: '/user' })).isError, true, 'Mixed OAuth and static apps on same provider require explicit app selector')
+		assert.equal((await mcp(mixedSess.token, 'github_http', { url: '/user', app: ghEnterprise.id })).isError, undefined)
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer ghp_enterprise')
-		assert.equal((await mcp(mixedSess.token, 'github_api', { url: 'https://api.github.com/user', app: ghEnterprise.id })).isError, true, 'Static GitHub app must stay pinned to its own baseUrl')
-		assert.equal((await mcp(mixedSess.token, 'github_api', { url: `${upstreamUrl}/user`, app: ghPersonal.id })).isError, true, 'OAuth GitHub app must stay pinned to https://api.github.com')
+		assert.equal((await mcp(mixedSess.token, 'github_http', { url: 'https://api.github.com/user', app: ghEnterprise.id })).isError, true, 'Static GitHub app must stay pinned to its own baseUrl')
+		assert.equal((await mcp(mixedSess.token, 'github_http', { url: `${upstreamUrl}/user`, app: ghPersonal.id })).isError, true, 'OAuth GitHub app must stay pinned to https://api.github.com')
 		const gMixedSess = db.sessions.create({ userId: session.userId, capabilities: [] })
 		const gOauth = db.apps.create({ userId: session.userId, provider: 'google', type: 'oauth', name: 'Work Google', account: 'alice@example.com', credentials: { accessToken: 'ya29_work' } })
 		const gStatic = db.apps.create({ userId: session.userId, provider: 'google', type: 'static', name: 'Custom Proxy', baseUrl: upstreamUrl, credentials: { headers: { authorization: 'Bearer g_static' } } })
 		db.links.create({ sessionId: gMixedSess.id, appId: gOauth.id })
 		db.links.create({ sessionId: gMixedSess.id, appId: gStatic.id })
-		assert.equal((await mcp(gMixedSess.token, 'google_api', { url: '/drive/v3/files' })).isError, true, 'Mixed OAuth and static Google apps require explicit app selector')
-		assert.equal((await mcp(gMixedSess.token, 'google_api', { url: '/drive/v3/files', app: gStatic.id })).isError, undefined)
+		assert.equal((await mcp(gMixedSess.token, 'google_http', { url: '/drive/v3/files' })).isError, true, 'Mixed OAuth and static Google apps require explicit app selector')
+		assert.equal((await mcp(gMixedSess.token, 'google_http', { url: '/drive/v3/files', app: gStatic.id })).isError, undefined)
 		assert.equal(captured.at(-1).headers.authorization, 'Bearer g_static')
-		assert.equal((await mcp(gMixedSess.token, 'google_api', { url: 'https://www.googleapis.com/drive/v3/files', app: gStatic.id })).isError, true, 'Static Google app must stay pinned to its own baseUrl')
-		assert.equal((await mcp(gMixedSess.token, 'google_api', { url: `${upstreamUrl}/drive/v3/files`, app: gOauth.id })).isError, true, 'OAuth Google app must stay pinned to *.googleapis.com')
+		assert.equal((await mcp(gMixedSess.token, 'google_http', { url: 'https://www.googleapis.com/drive/v3/files', app: gStatic.id })).isError, true, 'Static Google app must stay pinned to its own baseUrl')
+		assert.equal((await mcp(gMixedSess.token, 'google_http', { url: `${upstreamUrl}/drive/v3/files`, app: gOauth.id })).isError, true, 'OAuth Google app must stay pinned to *.googleapis.com')
 		const gTools = (await req('POST', '/mcp', { token: gMixedSess.token, body: { jsonrpc: '2.0', id: 9, method: 'tools/list', params: {} } })).data.result.tools
-		const gToolDesc = gTools.find(t => t.name === 'google_api').description
+		const gToolDesc = gTools.find(t => t.name === 'google_http').description
 		assert.match(gToolDesc, new RegExp(`Custom Proxy \\[id=${gStatic.id}, ${upstreamUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`))
 		assert.deepEqual(
 			proxy.formatLinkedApps([{ targetId: 'no-base-id', app: { id: 'no-base-id', name: 'No Base' } }], providers.getProvider('stripe'), { includeBaseUrl: true }),
@@ -985,7 +985,7 @@ test('upstream 4xx/5xx error echoes redact injected query and header secrets fro
 		assert.equal(shareRes.isError, undefined, shareRes.content[0].text)
 		const shareId = JSON.parse(shareRes.content[0].text).shareId
 		db.links.create({ sessionId: recipientSess.id, appId: app.id, shareId })
-		const mcpErr = await mcp(recipientSess.token, 'secret_echo_api', { url: '/items?keep=yes' })
+		const mcpErr = await mcp(recipientSess.token, 'secret_echo_http', { url: '/items?keep=yes' })
 		assert.equal(mcpErr.isError, true)
 		assert.equal(mcpErr.content[0].text.includes('q_secret_leak_tok'), false, 'MCP error must redact query secret')
 		assert.equal(mcpErr.content[0].text.includes('hdr_secret_value_99'), false, 'MCP error must redact header secret')
@@ -1045,11 +1045,11 @@ test('upstream trace headers are captured in audit logs across buffered, streami
 			credentials: { headers: { authorization: 'Bearer trace_secret_tok' } }
 		})
 		db.links.create({ sessionId: session.id, appId: app.id })
-		assert.equal((await mcp(session.token, 'trace_prov_api', { url: '/ok' })).isError, undefined)
-		assert.equal((await mcp(session.token, 'trace_prov_api', { url: '/fail' })).isError, true)
+		assert.equal((await mcp(session.token, 'trace_prov_http', { url: '/ok' })).isError, undefined)
+		assert.equal((await mcp(session.token, 'trace_prov_http', { url: '/fail' })).isError, true)
 		assert.equal((await req('GET', '/api/trace_prov/ok', { token: session.token })).status, 200)
 		assert.equal((await req('GET', '/api/trace_prov/fail', { token: session.token })).status, 502)
-		assert.equal((await mcp(session.token, 'trace_prov_api', { url: '/redact' })).isError, undefined)
+		assert.equal((await mcp(session.token, 'trace_prov_http', { url: '/redact' })).isError, undefined)
 		const listRes = JSON.parse((await mcp(session.token, 'control', { action: 'list_logs', provider: 'trace_prov', limit: 10 })).content[0].text).logs
 		assert.equal(listRes.length, 5)
 		assert.equal(listRes[4].requestId, 'req_ok_123')
@@ -1074,7 +1074,7 @@ test('upstream trace headers are captured in audit logs across buffered, streami
 			credentials: { headers: { authorization: 'Bearer ghp_trace' } }
 		})
 		db.links.create({ sessionId: session.id, appId: ghApp.id })
-		assert.equal((await mcp(session.token, 'github_api', { url: '/user' })).isError, undefined)
+		assert.equal((await mcp(session.token, 'github_http', { url: '/user' })).isError, undefined)
 		const ghLogs = db.logs.listByUserId(user.id, { provider: 'github' })
 		assert.equal(ghLogs[0].requestId, 'gh_req_789')
 	})
@@ -1135,9 +1135,9 @@ test('provider defaultHeaders apply Accept JSON by default for quickbooks while 
 			credentials: { headers: { authorization: 'Bearer qb_tok' } }
 		})
 		db.links.create({ sessionId: session.id, appId: qbApp.id })
-		const defaultRes = await mcp(session.token, 'quickbooks_api', { url: 'companyinfo/913035' })
+		const defaultRes = await mcp(session.token, 'quickbooks_http', { url: 'companyinfo/913035' })
 		assert.equal(defaultRes.isError, undefined)
-		const pdfRes = await mcp(session.token, 'quickbooks_api', {
+		const pdfRes = await mcp(session.token, 'quickbooks_http', {
 			url: 'invoice/1/pdf',
 			headers: { Accept: 'application/pdf' }
 		})
@@ -1149,7 +1149,7 @@ test('provider defaultHeaders apply Accept JSON by default for quickbooks while 
 			headers: { accept: 'application/pdf' }
 		})
 		assert.equal(streamPdfRes.status, 200)
-		const crossRealm = await mcp(session.token, 'quickbooks_api', { url: `${upstreamUrl}/v3/company/999999/companyinfo/999999` })
+		const crossRealm = await mcp(session.token, 'quickbooks_http', { url: `${upstreamUrl}/v3/company/999999/companyinfo/999999` })
 		assert.equal(crossRealm.isError, true)
 		assert.deepEqual(seenAccepts, [
 			{ url: '/v3/company/913035/companyinfo/913035', accept: 'application/json' },
@@ -1192,17 +1192,17 @@ test('MCP requests with non-empty string body require explicit Content-Type head
 			]
 		})
 		db.links.create({ sessionId: session.id, appId: app.id })
-		const missingCt = await mcp(session.token, 'github_api', { url: '/items', method: 'POST', body: '{"a":1}' })
+		const missingCt = await mcp(session.token, 'github_http', { url: '/items', method: 'POST', body: '{"a":1}' })
 		assert.equal(missingCt.isError, true)
 		assert.match(missingCt.content[0].text, /Pass JSON request bodies as an object/)
-		const blockedFirst = await mcp(session.token, 'github_api', { url: '/blocked', method: 'POST', body: '{"a":1}' })
+		const blockedFirst = await mcp(session.token, 'github_http', { url: '/blocked', method: 'POST', body: '{"a":1}' })
 		assert.equal(blockedFirst.isError, true)
 		assert.match(blockedFirst.content[0].text, /Blocked by policy/)
-		const withCt = await mcp(session.token, 'github_api', { url: '/items', method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'hello' })
+		const withCt = await mcp(session.token, 'github_http', { url: '/items', method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'hello' })
 		assert.equal(withCt.isError, undefined)
-		const emptyOnPost = await mcp(session.token, 'github_api', { url: '/items', method: 'POST', body: '' })
+		const emptyOnPost = await mcp(session.token, 'github_http', { url: '/items', method: 'POST', body: '' })
 		assert.equal(emptyOnPost.isError, undefined)
-		const getWithStr = await mcp(session.token, 'github_api', { url: '/items', method: 'GET', body: 'ignored' })
+		const getWithStr = await mcp(session.token, 'github_http', { url: '/items', method: 'GET', body: 'ignored' })
 		assert.equal(getWithStr.isError, undefined)
 		assert.deepEqual(received, [
 			{ method: 'POST', url: '/items', ct: 'text/plain', body: 'hello' },

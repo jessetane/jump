@@ -135,7 +135,7 @@ function createMcp ({ db, api, providers, config = {}, shell = config.shell !== 
 				query: { type: 'object', description: 'URL query parameters to attach on upstream requests (e.g. { ApiKey: "..." }).' }
 			}
 		},
-		provider: { type: 'string', description: isAdmin ? (shell ? 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_api), sign-in OAuth provider (for share_app, unshare_app, link_login, unlink_login), or log filter (for list_logs).' : 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_api) or log filter (for list_logs).') : 'Upstream provider namespace filter for list_logs (e.g. "google", "stripe").' },
+		provider: { type: 'string', description: isAdmin ? (shell ? 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_http), sign-in OAuth provider (for share_app, unshare_app, link_login, unlink_login), or log filter (for list_logs).' : 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_http) or log filter (for list_logs).') : 'Upstream provider namespace filter for list_logs (e.g. "google", "stripe").' },
 		type: { type: 'string', enum: ['oauth', 'static'], description: 'Optional auth type for connect_app. Defaults to "oauth" for built-in OAuth providers (when credentials are omitted) and "static" otherwise; set "static" to connect a static key or launch the browser credential form for an OAuth or unspecified provider.' },
 		services: { type: 'array', items: { type: 'string' }, description: servicesDesc },
 		policy: POLICY_SCHEMA,
@@ -193,7 +193,7 @@ function buildProviderTool (providerName, providerLinks = [], { base = '' } = {}
 		? ` Direct HTTP (code mode): ${base}/api/${id}/<url> with Authorization: Bearer <token>${extra}.`
 		: ''
 	return {
-		name: `${id}_api`,
+		name: `${id}_http`,
 		description: `${provider.toolDescription()}${appsHint}${docsHint}${httpHint}`,
 		inputSchema: {
 			type: 'object',
@@ -314,14 +314,14 @@ function getAvailableTools (session, base) {
 
 function buildServerInstructions (session, base) {
 	const lines = [
-		`Proxies upstream APIs with server-held credentials and session policies. Use <provider>_api for small standalone calls (or when code execution is not available); for multi-step workflows, cross-app syncs, bulk queries, loops, or binary/multipart payloads, prefer ephemeral scripts (code mode) making HTTP calls directly against ${base}/api/<provider>/<url> with Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider) to maximize speed and minimize turns and token usage.`
+		`Proxies upstream APIs with server-held credentials and session policies. Use <provider>_http for small standalone calls (or when code execution is not available); for multi-step workflows, cross-app syncs, bulk queries, loops, or binary/multipart payloads, prefer ephemeral scripts (code mode) making HTTP calls directly against ${base}/api/<provider>/<url> with Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider) to maximize speed and minimize turns and token usage.`
 	]
 	if (hasCapability(session, 'admin')) {
-		lines.push('Use control for sessions, apps, shares, policies, and logs; for script tokens, mint a child session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
+		lines.push('Use control for sessions, apps, shares, policies, and logs; for script tokens, mint a child session via create_session using <provider>_http [id=...], minimal policy, and ttl (e.g. 300).')
 	} else if (hasCapability(session, 'audit')) {
-		lines.push('Use control to inspect sessions, apps, and logs, or mint a short-lived child session via create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300) for script tokens.')
+		lines.push('Use control to inspect sessions, apps, and logs, or mint a short-lived child session via create_session using <provider>_http [id=...], minimal policy, and ttl (e.g. 300) for script tokens.')
 	} else {
-		lines.push('For script tokens, mint a short-lived child session via control create_session using <provider>_api [id=...], minimal policy, and ttl (e.g. 300).')
+		lines.push('For script tokens, mint a short-lived child session via control create_session using <provider>_http [id=...], minimal policy, and ttl (e.g. 300).')
 	}
 	return lines.join(' ')
 }
