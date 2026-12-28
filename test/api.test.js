@@ -8,8 +8,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { useServer, baseUrl, createTestSession, withEnv, mcp, req, db, api, mcpMod, netMod, utilMod, server } from './helpers.js'
-import { getProvider, parseProviderTool } from '../providers/index.js'
+import { useServer, baseUrl, createTestSession, withEnv, mcp, req, db, providers, api, mcpMod, netMod, utilMod, server } from './helpers.js'
+import { parseProviderTool } from '../providers/index.js'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 useServer()
@@ -191,8 +191,8 @@ test('canonical REST contract rejects method/payload smuggling, trailing slashes
 	for (const p of ['/api/toString', '/api/constructor/foo', '/api/__proto__/foo', '/api/sessions/', '/api/apps/', '/api/logins/', '/api/health/extra', '/api/whoami/extra', '/api/links/123', '/api/shares/123', '/api/logs/123']) {
 		assert.equal((await req('GET', p, { token: session.token })).status, 404, `Reserved/trailing path must 404: ${p}`)
 	}
-	assert.equal(getProvider('constructor').id, 'constructor')
-	assert.equal(getProvider('__proto__').id, '__proto__')
+	assert.equal(providers.getProvider('constructor').id, 'constructor')
+	assert.equal(providers.getProvider('__proto__').id, '__proto__')
 	assert.equal(parseProviderTool('constructor_api'), null)
 	assert.equal(parseProviderTool('__proto___api'), null)
 	assert.equal((await req('POST', '/api/apps', { token: session.token, body: { provider: 'constructor', credentials: 'sk' } })).status, 400)
@@ -377,11 +377,11 @@ test('strict input validation parity, requireBoolean, invalid credential rejecti
 	const multiStripeTools = await req('POST', '/mcp', { token: session.token, body: { jsonrpc: '2.0', id: 52, method: 'tools/list', params: {} } })
 	const multiStripeTool = multiStripeTools.data.result.tools.find(t => t.name === 'stripe_api')
 	assert.match(multiStripeTool.description, new RegExp(`Direct HTTP \\(code mode\\): ${baseUrl().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}/api/stripe/<url> with Authorization: Bearer <token> and X-Upstream-App: <id> \\(mint via control create_session\\)\\.$`))
-	await withEnv({ UPSTREAM_TIMEOUT_MS: undefined }, () => assert.equal(utilMod.positiveNumberEnv('UPSTREAM_TIMEOUT_MS', 60000), 60000))
-	await withEnv({ UPSTREAM_TIMEOUT_MS: '  ' }, () => assert.equal(utilMod.positiveNumberEnv('UPSTREAM_TIMEOUT_MS', 60000), 60000))
-	await withEnv({ UPSTREAM_TIMEOUT_MS: '25' }, () => assert.equal(utilMod.positiveNumberEnv('UPSTREAM_TIMEOUT_MS', 60000), 25))
+	assert.equal(utilMod.parsePositiveNumber(undefined, 'UPSTREAM_TIMEOUT_MS', 60000), 60000)
+	assert.equal(utilMod.parsePositiveNumber('  ', 'UPSTREAM_TIMEOUT_MS', 60000), 60000)
+	assert.equal(utilMod.parsePositiveNumber('25', 'UPSTREAM_TIMEOUT_MS', 60000), 25)
 	for (const badEnv of ['0', '-5', 'Infinity', '10mb']) {
-		await withEnv({ UPSTREAM_TIMEOUT_MS: badEnv }, () => assert.throws(() => utilMod.positiveNumberEnv('UPSTREAM_TIMEOUT_MS', 60000), /Invalid UPSTREAM_TIMEOUT_MS/))
+		assert.throws(() => utilMod.parsePositiveNumber(badEnv, 'UPSTREAM_TIMEOUT_MS', 60000), /Invalid UPSTREAM_TIMEOUT_MS/)
 	}
 	const upd = db.apps.update(app.id, { credentials: { accessToken: 'ya29.2', refreshToken: '1//r' }, expiresAt: null, scopes: null })
 	assert.equal(upd.expiresAt, null)
@@ -410,9 +410,7 @@ test('getBaseUrl / getClientIp fail-closed proxy trust, OAuth rate limiting, and
 	assert.equal(netMod.getClientIp({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-for': '203.0.113.9, 198.51.100.7' } }), '198.51.100.7')
 	assert.equal(netMod.getClientIp({ socket: {}, headers: { 'x-forwarded-for': '198.51.100.7' } }), null)
 	assert.throws(() => netMod.parseAppUrl('https://pinned.acme.com/sub'), /Invalid APP_URL/)
-	await withEnv({ APP_URL: netMod.parseAppUrl('https://pinned.acme.com:443///') }, () => {
-		assert.equal(netMod.getBaseUrl({ headers: { host: 'evil.com' } }), 'https://pinned.acme.com')
-	})
+	assert.equal(netMod.getBaseUrl({ headers: { host: 'evil.com' } }, netMod.parseAppUrl('https://pinned.acme.com:443///')), 'https://pinned.acme.com')
 	await withEnv({ OAUTH_RATE_LIMIT: '2' }, async () => {
 		for (let i = 0; i < 2; i++) assert.equal((await req('GET', '/oauth/authorize', { headers: { 'x-forwarded-for': '198.51.100.88' } })).status, 200)
 		assert.equal((await req('GET', '/oauth/authorize', { headers: { 'x-forwarded-for': '198.51.100.1, 198.51.100.88' } })).status, 429)
@@ -576,7 +574,7 @@ test('pinned app docs: connect, update, clear, browser connect UI, OAuth carry-o
 			CREATE TABLE apps (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, provider TEXT NOT NULL, type TEXT NOT NULL, name TEXT, account TEXT, base_url TEXT, credentials TEXT, scopes TEXT, expires_at INTEGER, policy TEXT, created TEXT NOT NULL, updated TEXT NOT NULL);
 		`)
 		legacyDb.close()
-		const migrateRun = spawnSync(process.execPath, ['--input-type=module', '-e', "import './db/index.js';"], {
+		const migrateRun = spawnSync(process.execPath, ['--input-type=module', '-e', "import { createDb } from './db/index.js'; const d = createDb({ dbPath: process.env.DB_PATH }); d.close();"], {
 			cwd: path.join(dirname, '..'),
 			env: { ...process.env, DB_PATH: legacyDbPath },
 			encoding: 'utf8'

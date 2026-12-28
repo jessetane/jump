@@ -1,83 +1,105 @@
 import { DatabaseSync } from 'node:sqlite'
-import { parseBoolean, tightenFileMode } from '../util.js'
-import * as users from './users.js'
-import * as logins from './logins.js'
-import * as apps from './apps.js'
-import * as sessions from './sessions.js'
-import * as shares from './shares.js'
-import * as links from './links.js'
-import * as states from './states.js'
-import * as logs from './logs.js'
+import { createKeyring } from '../crypto.js'
+import { tightenFileMode } from '../util.js'
+import { createUsers } from './users.js'
+import { createLogins } from './logins.js'
+import { createApps } from './apps.js'
+import { createSessions } from './sessions.js'
+import { createShares } from './shares.js'
+import { createLinks } from './links.js'
+import { createStates } from './states.js'
+import { createLogs } from './logs.js'
 
-const dbPath = process.env.DB_PATH || './data.db'
+export { createDb }
+
 const PRUNE_INTERVAL_MS = 15 * 60 * 1000
 
-function prune () {
-	sessions.prune()
-	states.prune()
-	logs.prune()
-}
-
-function transaction (fn, targetDb = sqlite) {
-	if (targetDb.isTransaction) return fn()
-	targetDb.exec('BEGIN IMMEDIATE;')
+function createDb (config = {}, { shell = config.shell !== false } = {}) {
+	const dbPath = config.dbPath || './data.db'
+	const keyring = createKeyring(config)
+	const prevUmask = process.umask(0o077)
+	let sqlite
 	try {
-		const result = fn()
-		targetDb.exec('COMMIT;')
-		return result
-	} catch (err) {
-		try {
-			targetDb.exec('ROLLBACK;')
-		} catch {}
-		throw err
+		if (dbPath !== ':memory:') tightenFileMode(dbPath)
+		sqlite = new DatabaseSync(dbPath)
+		sqlite.exec('PRAGMA journal_mode = WAL;')
+		sqlite.exec('PRAGMA secure_delete = ON;')
+		sqlite.exec('PRAGMA foreign_keys = ON;')
+		sqlite.exec('PRAGMA recursive_triggers = ON;')
+		sqlite.exec('PRAGMA busy_timeout = 5000;')
+	} finally {
+		process.umask(prevUmask)
 	}
-}
-
-function init ({ shell = !parseBoolean(process.env.HEADLESS, 'HEADLESS') } = {}) {
-	users.init()
-	if (shell) logins.init()
-	apps.init()
-	sessions.init()
-	shares.init()
-	links.init()
-	states.init()
-	logs.init()
-}
-
-const prevUmask = process.umask(0o077)
-let sqlite
-try {
-	if (dbPath !== ':memory:') tightenFileMode(dbPath)
-	sqlite = new DatabaseSync(dbPath)
-	sqlite.exec('PRAGMA journal_mode = WAL;')
-	sqlite.exec('PRAGMA secure_delete = ON;')
-	sqlite.exec('PRAGMA foreign_keys = ON;')
-	sqlite.exec('PRAGMA recursive_triggers = ON;')
-	sqlite.exec('PRAGMA busy_timeout = 5000;')
-	init()
-	if (dbPath !== ':memory:') {
-		for (const ext of ['', '-wal', '-shm']) {
-			tightenFileMode(`${dbPath}${ext}`)
+	function transaction (fn, targetDb = sqlite) {
+		if (targetDb.isTransaction) return fn()
+		targetDb.exec('BEGIN IMMEDIATE;')
+		try {
+			const result = fn()
+			targetDb.exec('COMMIT;')
+			return result
+		} catch (err) {
+			try {
+				targetDb.exec('ROLLBACK;')
+			} catch {}
+			throw err
 		}
 	}
-} finally {
-	process.umask(prevUmask)
-}
-
-prune()
-setInterval(prune, PRUNE_INTERVAL_MS).unref()
-
-export {
-	sqlite,
-	init,
-	prune,
-	transaction,
-	users,
-	logins,
-	apps,
-	sessions,
-	shares,
-	links,
-	states,
-	logs
+	const users = createUsers({ sqlite, transaction })
+	const apps = createApps({ sqlite, transaction, keyring, config })
+	const sessions = createSessions({ sqlite })
+	const shares = createShares({ sqlite })
+	const links = createLinks({ sqlite, formatApp: apps.format })
+	const states = createStates({ sqlite, transaction })
+	const logs = createLogs({ sqlite, shell })
+	const logins = createLogins({ sqlite, transaction, users, shares })
+	function init (opts = {}) {
+		const includeShell = opts.shell ?? shell
+		users.init()
+		if (includeShell) logins.init()
+		apps.init()
+		sessions.init()
+		shares.init()
+		links.init()
+		states.init()
+		logs.init()
+	}
+	function prune () {
+		sessions.prune()
+		states.prune()
+		logs.prune()
+	}
+	const initUmask = process.umask(0o077)
+	try {
+		init({ shell })
+		if (dbPath !== ':memory:') {
+			for (const ext of ['', '-wal', '-shm']) {
+				tightenFileMode(`${dbPath}${ext}`)
+			}
+		}
+	} finally {
+		process.umask(initUmask)
+	}
+	prune()
+	const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS)
+	pruneTimer.unref()
+	function close () {
+		clearInterval(pruneTimer)
+		sqlite.close()
+	}
+	return {
+		sqlite,
+		keyring,
+		init,
+		prune,
+		transaction,
+		close,
+		users,
+		logins,
+		apps,
+		sessions,
+		shares,
+		links,
+		states,
+		logs
+	}
 }

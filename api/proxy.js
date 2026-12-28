@@ -1,7 +1,4 @@
 import { once } from 'node:events'
-import * as common from './common.js'
-import * as db from '../db/index.js'
-import { getProvider } from '../providers/index.js'
 import { evaluateRules, validatePolicy } from '../policy.js'
 import {
 	BODILESS_STATUSES,
@@ -21,13 +18,11 @@ import {
 	stripLocationAuth,
 	toAuthEntries
 } from '../upstream.js'
-import { assertKeys, getRawBody, getUserAgent, hasCapability, httpError, isJsonMime, optionalString, parseMimeType, positiveNumberEnv, requireBoolean, requireNonEmptyString } from '../util.js'
+import { assertKeys, getRawBody, hasCapability, httpError, isJsonMime, optionalString, parseMimeType, parsePositiveNumber, parseUserAgent, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
-	formatLinkedApps,
-	request,
-	stream,
-	listLogs
+	createProxyApi,
+	formatLinkedApps
 }
 
 const DEFAULT_TIMEOUT_MS = 60000
@@ -73,7 +68,8 @@ function normalizeMethod (method) {
 	return upper
 }
 
-function resolveUpstreamContext (session, provider, rawApp, url, baseHeaders) {
+function createProxyApi ({ db, common, providers, config = {} }) {
+	function resolveUpstreamContext (session, provider, rawApp, url, baseHeaders) {
 	const links = db.links.listBySessionId(session.id)
 	const providerLinks = links.filter(l => l.app?.provider === provider.id)
 	if (providerLinks.length === 0) {
@@ -160,14 +156,14 @@ async function runProxyCall ({ auth, providerName, url, method, app, headers, ex
 	const start = Date.now()
 	const normalizedMethod = normalizeMethod(method)
 	const baseHeaders = sanitizeCallerHeaders(headers, extraStrip)
-	const provider = getProvider(providerName)
+	const provider = providers.getProvider(providerName)
 	for (const [k, v] of Object.entries(provider.defaultHeaders || {})) {
 		if (!baseHeaders[k] || (k === 'accept' && baseHeaders[k].trim() === '*/*')) {
 			baseHeaders[k] = v
 		}
 	}
-	baseHeaders['user-agent'] ||= getUserAgent()
-	const timeoutMs = positiveNumberEnv('UPSTREAM_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
+	baseHeaders['user-agent'] ||= parseUserAgent(config.userAgent)
+	const timeoutMs = parsePositiveNumber(config.upstreamTimeoutMs, 'UPSTREAM_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
 	const logState = {
 		targetAppId: null,
 		resolvedUrl: String(url),
@@ -222,6 +218,7 @@ async function request (opts = {}, auth) {
 			body,
 			baseHeaders,
 			timeoutMs,
+			maxFileSizeMb: parsePositiveNumber(config.maxFileSizeMb, 'MAX_FILE_SIZE_MB', 10),
 			onResponse: ({ status, headers: resHeaders }) => {
 				upstreamStatus = status
 				logState.requestId = extractRequestId(resHeaders, provider.traceHeaders)
@@ -395,12 +392,20 @@ function listLogs (token, opts = {}) {
 	if (!canAudit && cleanSessionId && cleanSessionId !== session.id) {
 		throw httpError(403, 'Access denied: requires audit capability')
 	}
-	const logs = db.logs.listByUserId(session.userId, {
-		sessionId: canAudit ? cleanSessionId : session.id,
-		appId: optionalString(appId, 'appId'),
-		provider: optionalString(provider, 'provider'),
-		allowed: requireBoolean(allowed, 'allowed'),
-		limit: parseLogLimit(limit)
-	})
-	return { logs }
+		const logs = db.logs.listByUserId(session.userId, {
+			sessionId: canAudit ? cleanSessionId : session.id,
+			appId: optionalString(appId, 'appId'),
+			provider: optionalString(provider, 'provider'),
+			allowed: requireBoolean(allowed, 'allowed'),
+			limit: parseLogLimit(limit)
+		})
+		return { logs }
+	}
+
+	return {
+		formatLinkedApps,
+		request,
+		stream,
+		listLogs
+	}
 }

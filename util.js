@@ -12,9 +12,9 @@ export {
 	isJsonMime,
 	parseJsonObject,
 	searchParamsToObject,
-	positiveNumberEnv,
+	parsePositiveNumber,
 	parseBoolean,
-	getUserAgent,
+	parseUserAgent,
 	serializeFormBody,
 	escapeHtml,
 	sendJson,
@@ -208,9 +208,8 @@ function redirect (res, location, status = 302) {
 	res.end()
 }
 
-function positiveNumberEnv (name, fallback) {
-	const raw = process.env[name]
-	if (raw === undefined || String(raw).trim() === '') return fallback
+function parsePositiveNumber (raw, name, fallback) {
+	if (raw === undefined || raw === null || String(raw).trim() === '') return fallback
 	const n = Number(raw)
 	if (!Number.isFinite(n) || n <= 0) {
 		throw new Error(`Invalid ${name}: ${raw}`)
@@ -226,9 +225,8 @@ function parseBoolean (raw, name, fallback = false) {
 	throw new Error(`Invalid ${name}: ${raw}`)
 }
 
-function getUserAgent () {
-	const raw = process.env.USER_AGENT
-	if (raw === undefined || String(raw).trim() === '') return APP_NAME
+function parseUserAgent (raw) {
+	if (raw === undefined || raw === null || String(raw).trim() === '') return APP_NAME
 	const trimmed = String(raw).trim()
 	if (/[\r\n\0]/.test(trimmed)) {
 		throw new Error('USER_AGENT must be a single-line string')

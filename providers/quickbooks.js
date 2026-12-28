@@ -6,11 +6,11 @@ const API_ORIGINS = Object.assign(Object.create(null), {
 	sandbox: 'https://sandbox-quickbooks.api.intuit.com'
 })
 
-function getApiOrigin () {
-	const env = (process.env.QUICKBOOKS_ENV || 'production').trim().toLowerCase()
+function getApiOrigin (rawEnv) {
+	const env = (rawEnv || 'production').trim().toLowerCase()
 	const origin = API_ORIGINS[env]
 	if (!origin) {
-		throw httpError(500, `Invalid QUICKBOOKS_ENV: ${process.env.QUICKBOOKS_ENV} (expected "production" or "sandbox")`)
+		throw httpError(500, `Invalid QUICKBOOKS_ENV: ${rawEnv} (expected "production" or "sandbox")`)
 	}
 	return origin
 }
@@ -29,12 +29,12 @@ export default {
 		tokenUrl: 'https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer',
 		tokenAuthMethod: 'basic',
 		baseScopes: ['com.intuit.quickbooks.accounting'],
-		async fetchAccount ({ query, fetchJson }) {
+		async fetchAccount ({ query, fetchJson, config }) {
 			const realmId = typeof query?.realmId === 'string' ? query.realmId.trim() : ''
 			if (!REALM_ID_PATTERN.test(realmId)) {
 				throw httpError(400, 'QuickBooks OAuth callback is missing a valid realmId.')
 			}
-			const baseUrl = `${getApiOrigin()}/v3/company/${realmId}`
+			const baseUrl = `${getApiOrigin(config?.quickbooksEnv)}/v3/company/${realmId}`
 			const data = await fetchJson(`${baseUrl}/companyinfo/${realmId}`, 'fetching company info', 'Failed to fetch QuickBooks company info')
 			const companyName = typeof data?.CompanyInfo?.CompanyName === 'string' ? data.CompanyInfo.CompanyName.trim() : ''
 			return {

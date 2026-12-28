@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { cleanupDbFiles, useServer, createTestSession, withMockFetch, req, db } from './helpers.js'
+import { cleanupDbFiles, useServer, createTestSession, withMockFetch, req, app, db, cryptoMod } from './helpers.js'
+import { createCore } from '../core.js'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 const entryPath = path.join(dirname, '..', 'index.js')
@@ -197,6 +198,8 @@ test('headless mode disables Shell surface, skips logins table, and enforces ROO
 			body: JSON.stringify({ appId, userId: agent2Id })
 		})
 		assert.equal(shareRes.status, 201)
+		const agent1Apps = await (await fetch(`${base}/api/apps`, { headers: { authorization: `Bearer ${s1Token}` } })).json()
+		assert.deepEqual(agent1Apps.apps[0].shares, [{ userId: agent2Id, policy: null }])
 		const agent2Apps = await (await fetch(`${base}/api/apps`, { headers: { authorization: `Bearer ${s2Token}` } })).json()
 		assert.equal(agent2Apps.apps[0].sharedBy, 'agent_1')
 		assert.equal((await fetch(`${base}/api/shares?appId=${appId}&userId=${agent2Id}`, {
@@ -243,37 +246,125 @@ test('/api/users stays disabled without ROOT_TOKEN and headless /oauth/callback 
 	assert.equal((await req('POST', '/api/users', { body: {} })).status, 404)
 	assert.equal((await req('DELETE', '/api/users/x')).status, 404)
 	assert.equal((await req('POST', '/api/users/x/sessions', { body: {} })).status, 404)
-	const { session } = createTestSession({ account: 'cb-headless@example.com', capabilities: ['admin'], withApp: false })
-	const { handleHttp } = await import('../http.js')
+	const core = createCore({ dbPath: ':memory:' })
+	const { user } = core.api.users.create({ id: 'cb-headless' })
+	const { session } = core.api.users.createSession({ userId: user.id, capabilities: ['admin'] })
+	const recipient = core.api.users.create({ id: 'log-recipient' })
+	const sharedApp = core.db.apps.create({ userId: user.id, provider: 'stripe', type: 'static', baseUrl: 'https://api.stripe.com' })
+	core.db.shares.upsert({ appId: sharedApp.id, userId: recipient.user.id })
+	core.db.logs.create({ userId: recipient.user.id, appId: sharedApp.id, provider: 'stripe', method: 'GET', url: 'https://api.stripe.com/v1', allowed: true, status: 200 })
+	const ownerLogs = core.db.logs.listByUserId(user.id)
+	assert.equal(ownerLogs[0].userId, 'log-recipient')
+	assert.equal('account' in ownerLogs[0], false)
 	let exchangeCalled = 0
-	await withMockFetch(async () => {
-		exchangeCalled++
-		return Response.json({ access_token: 'nope' })
-	}, async () => {
-		for (const mode of ['auth', 'login']) {
-			const state = db.states.createState({ mode, provider: 'google', sessionId: session.id })
-			let statusCode = null
-			let body = ''
-			const fakeReq = { method: 'GET', url: `/oauth/callback?code=abc&state=${state}`, headers: { host: 'localhost:8080' } }
-			const fakeRes = {
-				headersSent: false,
-				setHeader () {},
-				get statusCode () { return statusCode },
-				set statusCode (v) { statusCode = v },
-				end (chunk) { if (chunk) body += chunk }
+	try {
+		await withMockFetch(async () => {
+			exchangeCalled++
+			return Response.json({ access_token: 'nope' })
+		}, async () => {
+			for (const mode of ['auth', 'login']) {
+				const state = core.db.states.createState({ mode, provider: 'google', sessionId: session.id })
+				let statusCode = null
+				let body = ''
+				const fakeReq = { method: 'GET', url: `/oauth/callback?code=abc&state=${state}`, headers: { host: 'localhost:8080' } }
+				const fakeRes = {
+					headersSent: false,
+					setHeader () {},
+					get statusCode () { return statusCode },
+					set statusCode (v) { statusCode = v },
+					end (chunk) { if (chunk) body += chunk }
+				}
+				await core.handleHttp(fakeReq, fakeRes, {
+					pathname: '/oauth/callback',
+					rawPathname: '/oauth/callback',
+					url: new URL(`http://localhost:8080/oauth/callback?code=abc&state=${state}`),
+					query: { code: 'abc', state },
+					token: null,
+					rootToken: null
+				})
+				assert.equal(statusCode, 403, `Headless callback rejects mode=${mode}`)
+				assert.equal(exchangeCalled, 0, `Headless callback never exchanges upstream code for mode=${mode}`)
+				assert.match(body, /Invalid or expired OAuth state/)
 			}
-			await handleHttp(fakeReq, fakeRes, {
-				pathname: '/oauth/callback',
-				rawPathname: '/oauth/callback',
-				url: new URL(`http://localhost:8080/oauth/callback?code=abc&state=${state}`),
-				query: { code: 'abc', state },
-				token: null,
-				shell: false,
-				rootToken: null
-			})
-			assert.equal(statusCode, 403, `Headless callback rejects mode=${mode}`)
-			assert.equal(exchangeCalled, 0, `Headless callback never exchanges upstream code for mode=${mode}`)
-			assert.match(body, /Invalid or expired OAuth state/)
-		}
+		})
+	} finally {
+		await core.close()
+	}
+})
+
+test('createCore runs isolated multi-instance :memory: cores with zero cross-talk and clean close()', async () => {
+	const coreA = createCore({
+		dbPath: ':memory:',
+		encryptionKey: cryptoMod.generateKey(),
+		rootToken: 'root-a',
+		appUrl: 'https://core-a.example.test',
+		oauth: { google: { clientId: 'cid-a', clientSecret: 'sec-a' } }
 	})
+	const coreB = createCore({
+		dbPath: ':memory:',
+		encryptionKey: cryptoMod.generateKey(),
+		rootToken: 'root-b',
+		appUrl: 'https://core-b.example.test',
+		oauth: { google: { clientId: 'cid-b', clientSecret: 'sec-b' } }
+	})
+	try {
+		assert.equal(coreA.api.shell, null)
+		assert.equal(coreA.api.oauth, null)
+		assert.equal(coreB.api.shell, null)
+		assert.equal(coreB.api.oauth, null)
+		assert.equal(coreA.db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'logins'").get(), undefined)
+		const userA = coreA.api.users.create({ id: 'shared-id' }).user
+		const userB = coreB.api.users.create({ id: 'shared-id' }).user
+		assert.equal(userA.id, 'shared-id')
+		assert.equal(userB.id, 'shared-id')
+		const sessA = coreA.api.users.createSession({ userId: userA.id, capabilities: ['admin'] }).session
+		const sessB = coreB.api.users.createSession({ userId: userB.id, capabilities: ['admin'] }).session
+		assert.equal(coreB.db.sessions.resolve(sessA.token), null, 'Session from coreA must not authenticate on coreB')
+		assert.equal(coreA.db.sessions.resolve(sessB.token), null, 'Session from coreB must not authenticate on coreA')
+		const appA = coreA.db.apps.create({
+			userId: userA.id,
+			provider: 'stripe',
+			type: 'static',
+			baseUrl: 'https://api.stripe.com',
+			credentials: { bearer: 'sk_core_a' }
+		})
+		const rawCtA = coreA.db.sqlite.prepare('SELECT credentials FROM apps WHERE id = ?').get(appA.id).credentials
+		assert.equal(coreB.db.apps.get(appA.id), null)
+		assert.throws(() => coreB.db.keyring.decryptSecret(rawCtA, cryptoMod.secretContext(appA.id, 'stripe', 'static')), /unable to authenticate/i, 'Distinct encryption keys isolate ciphertexts')
+		const urlA = coreA.providers.google.buildAuthUrl({ state: 's1', callbackUrl: 'https://core-a.example.test/oauth/callback' })
+		const urlB = coreB.providers.google.buildAuthUrl({ state: 's2', callbackUrl: 'https://core-b.example.test/oauth/callback' })
+		assert.equal(new URL(urlA).searchParams.get('client_id'), 'cid-a')
+		assert.equal(new URL(urlB).searchParams.get('client_id'), 'cid-b')
+		await new Promise(resolve => coreA.server.listen(0, '127.0.0.1', resolve))
+		await new Promise(resolve => coreB.server.listen(0, '127.0.0.1', resolve))
+		const baseA = `http://127.0.0.1:${coreA.server.address().port}`
+		const baseB = `http://127.0.0.1:${coreB.server.address().port}`
+		assert.equal((await fetch(`${baseA}/api/users`, { method: 'POST', headers: { authorization: 'Bearer root-b', 'content-type': 'application/json' }, body: '{}' })).status, 401)
+		assert.equal((await fetch(`${baseB}/api/users`, { method: 'POST', headers: { authorization: 'Bearer root-a', 'content-type': 'application/json' }, body: '{}' })).status, 401)
+		assert.equal((await fetch(`${baseA}/api/users`, { method: 'POST', headers: { authorization: 'Bearer root-a', 'content-type': 'application/json' }, body: '{}' })).status, 201)
+		assert.equal((await fetch(`${baseB}/api/whoami`)).status, 404)
+	} finally {
+		await coreA.close()
+		await coreB.close()
+		await coreA.close()
+	}
+})
+
+test('createCore closes db on invalid oauthProviders and dedupes concurrent close()', async () => {
+	const dbPath = path.join(os.tmpdir(), `jump-init-fail-${process.pid}-${randomUUID()}.db`)
+	try {
+		assert.throws(
+			() => createCore({ dbPath, oauthProviders: 'invalid_provider' }),
+			/Invalid OAUTH_PROVIDERS provider/i
+		)
+	} finally {
+		cleanupDbFiles(dbPath)
+	}
+	const core = createCore({ dbPath: ':memory:' })
+	await new Promise(resolve => core.server.listen(0, '127.0.0.1', resolve))
+	async function closeAndAssert () {
+		await core.close()
+		assert.equal(core.server.listening, false)
+	}
+	await Promise.all([closeAndAssert(), closeAndAssert()])
 })

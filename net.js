@@ -115,8 +115,8 @@ function parseHostOrigin (rawHost, rawProtoHeader) {
 	}
 }
 
-function getBaseUrl (req) {
-	const appUrl = parseAppUrl(process.env.APP_URL)
+function getBaseUrl (req, rawAppUrl = '') {
+	const appUrl = parseAppUrl(rawAppUrl)
 	if (appUrl) return appUrl
 	if (!req?.headers) return 'http://localhost:8080'
 	const trustForwarded = isTrustedProxy(req)

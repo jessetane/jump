@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises'
 import zlib from 'node:zlib'
 import { blockedHostError, isAllowedUpstreamHost, isAllowedUpstreamProtocol, lookupUpstreamHost, stripTrailingDot, validateBaseUrl } from './net.js'
 import { DEFAULT_TRACE_HEADERS } from './providers/index.js'
-import { HOP_BY_HOP_HEADERS, httpError, isJsonMime, parseMimeType, positiveNumberEnv, serializeFormBody, streamAbortError } from './util.js'
+import { HOP_BY_HOP_HEADERS, httpError, isJsonMime, parseMimeType, serializeFormBody, streamAbortError } from './util.js'
 
 export {
 	BODILESS_STATUSES,
@@ -394,7 +394,7 @@ function sendUpstreamHop (targetUrl, { method, headers, body, bodyStream, timeou
 	})
 }
 
-async function executeBufferedUpstream ({ credentials, url, method, body, baseHeaders, timeoutMs, onResponse, onSameOriginRedirect }) {
+async function executeBufferedUpstream ({ credentials, url, method, body, baseHeaders, timeoutMs, maxFileSizeMb = 10, onResponse, onSameOriginRedirect }) {
 	baseHeaders['accept-encoding'] = SUPPORTED_ENCODINGS
 	let curMethod = method
 	const allowsBody = reqMethodAllowsBody(curMethod)
@@ -471,7 +471,6 @@ async function executeBufferedUpstream ({ credentials, url, method, body, baseHe
 	}
 	const status = res.statusCode || 502
 	if (onResponse) onResponse({ status, headers: res.headers })
-	const maxFileSizeMb = positiveNumberEnv('MAX_FILE_SIZE_MB', 10)
 	const maxFileSizeBytes = maxFileSizeMb * 1024 * 1024
 	const contentLength = res.headers['content-length']
 	const skipBody = curMethod === 'HEAD' || BODILESS_STATUSES.has(status)
