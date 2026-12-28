@@ -104,7 +104,7 @@ function createTestSession (opts = {}) {
 
 const VIRTUAL_UPSTREAM_IP = '93.184.216.34'
 const localUpstreamPorts = new Set()
-let testCertPem = null
+let testCert = null
 let defaultCas = null
 let shimDepth = 0
 let origLookup = null
@@ -113,16 +113,27 @@ let customLookup = null
 let dialObserver = null
 
 function ensureTestCert () {
-	if (testCertPem) return testCertPem
-	testCertPem = execFileSync('openssl', [
-		'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
-		'-keyout', '/dev/stdout', '-out', '/dev/stdout',
-		'-days', '1', '-nodes', '-subj', '/CN=*.example.test',
-		'-addext', `subjectAltName=DNS:*.example.test,DNS:example.test,IP:${VIRTUAL_UPSTREAM_IP}`
-	], { encoding: 'utf8' })
+	if (testCert) return testCert
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jump-cert-'))
+	const keyPath = path.join(dir, 'key.pem')
+	const certPath = path.join(dir, 'cert.pem')
+	try {
+		execFileSync('openssl', [
+			'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+			'-keyout', keyPath, '-out', certPath,
+			'-days', '1', '-nodes', '-subj', '/CN=*.example.test',
+			'-addext', `subjectAltName=DNS:*.example.test,DNS:example.test,IP:${VIRTUAL_UPSTREAM_IP}`
+		], { stdio: ['ignore', 'ignore', 'pipe'] })
+		testCert = {
+			key: fs.readFileSync(keyPath, 'utf8'),
+			cert: fs.readFileSync(certPath, 'utf8')
+		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true })
+	}
 	defaultCas = tls.getCACertificates('default')
-	tls.setDefaultCACertificates([...defaultCas, testCertPem])
-	return testCertPem
+	tls.setDefaultCACertificates([...defaultCas, testCert.cert])
+	return testCert
 }
 
 function acquireNetworkShim () {
@@ -190,8 +201,8 @@ async function withUpstream (optsOrHandler, handlerOrFn, maybeFn) {
 	const host = hasOpts ? (optsOrHandler.host || 'api.example.test') : 'api.example.test'
 	const handler = hasOpts ? handlerOrFn : optsOrHandler
 	const fn = hasOpts ? maybeFn : handlerOrFn
-	const pem = ensureTestCert()
-	const upstream = https.createServer({ key: pem, cert: pem }, handler)
+	const cert = ensureTestCert()
+	const upstream = https.createServer({ key: cert.key, cert: cert.cert }, handler)
 	await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
 	const port = upstream.address().port
 	const url = `https://${host}:${port}`
