@@ -7,7 +7,7 @@ Giving agents access to APIs usually means installing or writing bespoke scripts
 ## How
 
 * **Client sessions** - Sign in from an MCP client via OAuth (or a local bootstrap token). Mint revocable / non-admin sessions for other agents and scripts.
-* **Upstream apps** - Each linked provider exposes one `<provider>_http` MCP tool:
+* **Upstream apps** - Each linked provider exposes `<provider>_http` (for HTTP APIs) and/or `<provider>_mcp` (for upstream MCP servers):
 	* **OAuth** - Ships with built-in configs in [`providers/`](providers); adding a new one is trivial (patches welcome).
 	* **Static credentials** - Any HTTPS API at runtime using `Bearer`, `Basic`, custom HTTP `headers`, or `query` parameters.
 * **Code mode** - Agents reach for scripts automatically on loops, bulk queries, and large payloads. `jump` enables the handoff with its streaming proxy and short-lived, policy-scoped bearer tokens.
@@ -134,6 +134,7 @@ const { session } = core.api.users.createSession({ userId: user.id, name: 'Runti
 ### MCP
 
 * `<provider>_http({ url, method?, body?, headers?, app? })` - Proxies an HTTP request to a linked upstream app.
+* `<provider>_mcp({ method, params?, app? })` - Proxies a JSON-RPC request (`tools/list`, `tools/call`, `resources/*`, `prompts/*`, `ping`) to a linked upstream MCP server (`protocol: "mcp"`).
 * `control({ action, ... })` - Manages sessions, apps, shares, links, logins and usage logs. Actions are filtered by session capabilities (`[]` default worker for self/child session management and code mode, `["audit"]` for read-only visibility into sessions, apps and logs, `["admin"]` for full control):
 	* `whoami` - Current user, linked logins, session info and linked apps (shell-only).
 	* `list_sessions` - List active sessions (all sessions with `audit`/`admin`, or own + child sessions otherwise).

@@ -1,7 +1,9 @@
+import { createHash, randomBytes } from 'node:crypto'
 import { RESERVED_PROVIDERS, isValidProviderId, parseGrantedServices, normalizeServiceSelections } from '../providers/index.js'
 import { parsePolicy } from '../policy.js'
 import { validateBaseUrl } from '../net.js'
-import { HOP_BY_HOP_HEADERS, assertKeys, hasCapability, httpError, isPlainObject, optionalString, requireBoolean, requireNonEmptyString } from '../util.js'
+import { discoverOAuth, registerOAuthClient } from '../upstream-mcp.js'
+import { APP_NAME, HOP_BY_HOP_HEADERS, assertKeys, hasCapability, httpError, isPlainObject, optionalString, parsePositiveNumber, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export { createAppsApi }
 
@@ -14,7 +16,7 @@ const DISALLOWED_CREDENTIAL_HEADERS = new Set([
 	'host'
 ])
 
-function createAppsApi ({ db, common, providers, shell = true }) {
+function createAppsApi ({ db, common, providers, config = {}, shell = true }) {
 	function formatApp (app, opts = {}) {
 		const item = common.formatUpstreamMeta(app, opts)
 		if (app.type === 'share') {
@@ -53,10 +55,22 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 		return clean
 	}
 
-	function requireValidBaseUrl (rawBase) {
+	function requireAppProtocol (rawProtocol) {
+		if (rawProtocol === undefined || rawProtocol === null) return null
+		if (typeof rawProtocol !== 'string' || !rawProtocol.trim()) {
+			throw httpError(400, 'protocol must be "http" or "mcp"')
+		}
+		const clean = rawProtocol.trim().toLowerCase()
+		if (clean !== 'http' && clean !== 'mcp') {
+			throw httpError(400, 'protocol must be "http" or "mcp"')
+		}
+		return clean
+	}
+
+	function requireValidBaseUrl (rawBase, kind = 'static apps') {
 		const normalized = rawBase ? validateBaseUrl(rawBase) : null
 		if (!normalized) {
-			throw httpError(400, 'Valid https:// baseUrl is required for static apps')
+			throw httpError(400, `Valid https:// baseUrl is required for ${kind}`)
 		}
 		return normalized
 	}
@@ -285,11 +299,12 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 		return { app: common.formatLinkApp(link, { docs }) }
 	}
 
-	function connect (token, opts = {}, appUrl) {
+	async function connect (token, opts = {}, appUrl) {
 		const session = common.requireCapability(token, 'admin')
-		assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'docs', 'link', 'returnUrl'])
-		let { provider, type, name, credentials, baseUrl, appId, services, policy, docs, link, returnUrl } = opts
+		assertKeys(opts, ['provider', 'protocol', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'docs', 'link', 'returnUrl'])
+		let { provider, protocol, type, name, credentials, baseUrl, appId, services, policy, docs, link, returnUrl } = opts
 		provider = provider === undefined || provider === null ? null : requireValidProviderId(provider)
+		let appProtocol = requireAppProtocol(protocol)
 		let appType = requireAppType(type)
 		let existingApp = null
 		if (appId !== undefined) {
@@ -297,6 +312,9 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 			appId = existingApp.id
 			if (provider && provider !== existingApp.provider) {
 				throw httpError(400, `App ${appId} belongs to provider "${existingApp.provider}", not "${provider}"`)
+			}
+			if (appProtocol && appProtocol !== (existingApp.protocol || 'http')) {
+				throw httpError(400, `App ${appId} has protocol "${existingApp.protocol || 'http'}", not "${appProtocol}"`)
 			}
 			if (appType && appType !== existingApp.type) {
 				throw httpError(400, `App ${appId} has type "${existingApp.type}", not "${appType}"`)
@@ -308,14 +326,144 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 				throw httpError(400, 'Cannot pass link with appId in connect_app')
 			}
 			provider = existingApp.provider
+			appProtocol = existingApp.protocol || 'http'
 			appType = existingApp.type
 		}
+		appProtocol ||= 'http'
 		const cleanName = optionalString(name, 'name')
 		const appPolicy = policy !== undefined ? common.parseValidPolicy(policy) : null
 		const appDocs = docs !== undefined ? normalizeDocs(docs) : null
 		const appReturnUrl = normalizeReturnUrl(returnUrl)
 		const shouldLink = requireBoolean(link, 'link', true)
-		const normalizedAuth = credentials !== undefined ? normalizeCredentials(credentials) : null
+		const unauthenticatedMcp = appProtocol === 'mcp' && credentials === null
+		const normalizedAuth = credentials !== undefined && credentials !== null ? normalizeCredentials(credentials) : null
+		if (appProtocol === 'mcp') {
+			if (services !== undefined) {
+				throw httpError(400, 'services is not supported for MCP apps')
+			}
+			if (!provider) {
+				throw httpError(400, 'provider is required for MCP apps')
+			}
+			const resolvedBaseUrl = requireValidBaseUrl(existingApp ? existingApp.baseUrl : baseUrl, 'MCP apps')
+			if (normalizedAuth || unauthenticatedMcp) {
+				if (appType === 'oauth') {
+					throw httpError(400, 'credentials cannot be used with OAuth apps')
+				}
+				const providerDef = providers.getProvider(provider)
+				const app = saveAppConnection({
+					session,
+					existingApp: null,
+					shouldLink,
+					createData: {
+						userId: session.userId,
+						provider,
+						protocol: 'mcp',
+						type: 'static',
+						name: cleanName || providerDef.name,
+						baseUrl: resolvedBaseUrl,
+						credentials: normalizedAuth,
+						policy: appPolicy,
+						docs: appDocs
+					}
+				})
+				return {
+					connected: true,
+					app: formatApp(app)
+				}
+			}
+			const startStaticMcpSetup = () => {
+				const setupCode = db.states.createState({
+					mode: 'setup_static',
+					protocol: 'mcp',
+					sessionId: session.id,
+					provider,
+					reauthAppId: appId || null,
+					name: existingApp ? existingApp.name : cleanName,
+					baseUrl: resolvedBaseUrl,
+					policy: appPolicy,
+					docs: appDocs,
+					returnUrl: appReturnUrl,
+					...(!appId && { link: shouldLink }),
+					ttl: 10 * 60 * 1000
+				})
+				return {
+					actionRequired: 'browser_flow',
+					connectUrl: `${common.resolveOrigin(appUrl)}/apps/connect?code=${encodeURIComponent(setupCode)}`
+				}
+			}
+			if (appType === 'static') {
+				return startStaticMcpSetup()
+			}
+			const oauthOpts = {
+				timeoutMs: parsePositiveNumber(config.oauthTimeoutMs, 'OAUTH_TIMEOUT_MS', 30000),
+				maxFileSizeMb: parsePositiveNumber(config.maxFileSizeMb, 'MAX_FILE_SIZE_MB', 10),
+				userAgent: config.userAgent
+			}
+			const oauthInfo = await discoverOAuth(resolvedBaseUrl, oauthOpts)
+			if (!oauthInfo) {
+				if (appType === 'oauth') {
+					throw httpError(400, 'No OAuth authorization metadata discovered for this MCP server')
+				}
+				return startStaticMcpSetup()
+			}
+			const existingCreds = existingApp?.credentials
+			const canReuseClient = Boolean(
+				existingCreds?.clientId &&
+				existingCreds.tokenEndpoint === oauthInfo.tokenEndpoint &&
+				(existingCreds.revocationEndpoint || null) === (oauthInfo.revocationEndpoint || null)
+			)
+			if (!canReuseClient && !oauthInfo.registrationEndpoint) {
+				throw httpError(400, 'MCP server requires OAuth without dynamic client registration; pass type: "static" with pre-registered credentials')
+			}
+			const callbackUrl = `${common.resolveOrigin(appUrl)}/oauth/callback`
+			const reg = canReuseClient
+				? { clientId: existingCreds.clientId, clientSecret: existingCreds.clientSecret || null }
+				: await registerOAuthClient(oauthInfo.registrationEndpoint, {
+					clientName: APP_NAME,
+					redirectUri: callbackUrl,
+					...oauthOpts
+				})
+			const codeVerifier = randomBytes(32).toString('base64url')
+			const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url')
+			const stateToken = db.states.createState({
+				mode: 'connect',
+				protocol: 'mcp',
+				sessionId: session.id,
+				provider,
+				reauthAppId: appId || null,
+				name: existingApp ? existingApp.name : cleanName,
+				baseUrl: resolvedBaseUrl,
+				policy: appPolicy,
+				docs: appDocs,
+				returnUrl: appReturnUrl,
+				...(!appId && { link: shouldLink }),
+				oauthMeta: {
+					tokenEndpoint: oauthInfo.tokenEndpoint,
+					revocationEndpoint: oauthInfo.revocationEndpoint || null,
+					clientId: reg.clientId,
+					clientSecret: reg.clientSecret || null,
+					codeVerifier,
+					resource: oauthInfo.resource || resolvedBaseUrl
+				}
+			})
+			const authUrl = new URL(oauthInfo.authorizationEndpoint)
+			authUrl.searchParams.set('response_type', 'code')
+			authUrl.searchParams.set('client_id', reg.clientId)
+			authUrl.searchParams.set('redirect_uri', callbackUrl)
+			authUrl.searchParams.set('code_challenge', codeChallenge)
+			authUrl.searchParams.set('code_challenge_method', 'S256')
+			authUrl.searchParams.set('state', stateToken)
+			if (oauthInfo.scopesSupported?.length) {
+				authUrl.searchParams.set('scope', oauthInfo.scopesSupported.join(' '))
+			}
+			if (oauthInfo.resource) {
+				authUrl.searchParams.set('resource', oauthInfo.resource)
+			}
+			return {
+				actionRequired: 'oauth_flow',
+				connectUrl: authUrl.toString()
+			}
+		}
 		if (!appType) {
 			if (normalizedAuth) {
 				appType = 'static'
@@ -455,7 +603,9 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 			throw httpError(400, 'baseUrl and credentials can only be updated on static apps')
 		}
 		const cleanName = name !== undefined ? optionalString(name, 'name') : undefined
-		const normalizedAuth = credentials !== undefined ? normalizeCredentials(credentials) : undefined
+		const normalizedAuth = credentials === undefined
+			? undefined
+			: (credentials === null && targetApp.protocol === 'mcp' ? null : normalizeCredentials(credentials))
 		const normalizedBaseUrl = baseUrl !== undefined ? requireValidBaseUrl(baseUrl) : undefined
 		const hasPolicy = policy !== undefined
 		const nextPolicy = hasPolicy ? common.parseValidPolicy(policy) : undefined
@@ -584,6 +734,7 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 		return {
 			code,
 			updateMode: Boolean(existingApp),
+			protocol: existingApp ? (existingApp.protocol || 'http') : (setup.protocol || 'http'),
 			provider: providerId,
 			name: existingApp ? (existingApp.name || '') : (setup.name || ''),
 			baseUrl: existingApp ? (existingApp.baseUrl || providerDef?.baseUrl || '') : (setup.baseUrl || providerDef?.baseUrl || ''),
@@ -594,6 +745,7 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 
 	function validateStaticSubmission (body, setup, existingApp) {
 		const shouldLink = resolveConnectLink(body.link, setup, existingApp)
+		const protocol = existingApp ? (existingApp.protocol || 'http') : (setup.protocol || 'http')
 		const submittedProvider = optionalString(body.provider, 'provider')
 		let provider
 		if (existingApp) {
@@ -613,10 +765,12 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 		const rawBaseUrl = cleanBaseUrl !== undefined
 			? (cleanBaseUrl || providerDef?.baseUrl || null)
 			: (existingApp?.baseUrl || setup.baseUrl || providerDef?.baseUrl || null)
-		const credentials = normalizeCredentials(body.credentials)
+		const credentials = protocol === 'mcp' && body.credentials === null
+			? null
+			: normalizeCredentials(body.credentials)
 		const baseUrl = requireValidBaseUrl(rawBaseUrl)
 		const docs = body.docs !== undefined ? normalizeDocs(body.docs) : undefined
-		return { providerDef, cleanName, credentials, baseUrl, docs, link: shouldLink }
+		return { providerDef, protocol, cleanName, credentials, baseUrl, docs, link: shouldLink }
 	}
 
 	function submitStaticConnect (body = {}) {
@@ -630,7 +784,7 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 			appType: 'static',
 			consume: true
 		}, ctx => ({ ...ctx, validated: validateStaticSubmission(body, ctx.setup, ctx.existingApp) }))
-		const { providerDef, cleanName, credentials, baseUrl, docs, link: shouldLink } = validated
+		const { providerDef, protocol, cleanName, credentials, baseUrl, docs, link: shouldLink } = validated
 		const isUpdate = Boolean(target)
 		const appName = isUpdate
 			? (cleanName !== undefined ? (cleanName || providerDef.name) : (target.name || providerDef.name))
@@ -643,6 +797,7 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 			createData: {
 				userId: activeSession.userId,
 				provider: providerDef.id,
+				protocol,
 				type: 'static',
 				name: appName,
 				baseUrl,
@@ -775,7 +930,8 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 	}
 
 	function completeConnect ({ provider, oauthState, exchanged }) {
-		const { accessToken, refreshToken, expiresAt, scopes, account, baseUrl } = exchanged
+		const { accessToken, refreshToken, expiresAt, scopes, account, baseUrl, oauthMeta } = exchanged
+		const protocol = oauthState.protocol || 'http'
 		const normalizedBaseUrl = baseUrl ? validateBaseUrl(baseUrl) : null
 		if (baseUrl && !normalizedBaseUrl) {
 			throw httpError(400, `Invalid upstream base URL returned by ${provider.name}.`)
@@ -787,7 +943,7 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 		let existingApp = null
 		if (oauthState.reauthAppId) {
 			existingApp = common.getOwnedApp(session, oauthState.reauthAppId, { providerId: provider.id, type: 'oauth' })
-			if (!existingApp) {
+			if (!existingApp || (existingApp.protocol || 'http') !== protocol) {
 				throw httpError(403, 'Access denied: unauthorized re-authentication request.', { logDetail: `GET /oauth/callback (${provider.id} connect) rejected: unauthorized re-authentication request` })
 			}
 			if (existingApp.baseUrl || normalizedBaseUrl) {
@@ -805,16 +961,25 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 		if (oauthState.setupStateId && !db.states.consumeStateById(oauthState.setupStateId)) {
 			throw httpError(403, 'Access denied: invalid or expired setup code.', { logDetail: `GET /oauth/callback (${provider.id} connect) rejected: invalid or expired setup code` })
 		}
+		const canKeepRefresh = !(protocol === 'mcp' && oauthMeta && existingApp?.credentials?.clientId !== oauthMeta.clientId)
+		const nextCredentials = {
+			accessToken,
+			refreshToken: refreshToken || (canKeepRefresh ? existingApp?.credentials?.refreshToken : null) || null,
+			...(protocol === 'mcp' && oauthMeta ? {
+				tokenEndpoint: oauthMeta.tokenEndpoint,
+				revocationEndpoint: oauthMeta.revocationEndpoint || null,
+				clientId: oauthMeta.clientId,
+				clientSecret: oauthMeta.clientSecret || null,
+				resource: oauthMeta.resource || null
+			} : {})
+		}
 		const shouldLink = oauthState.link !== false
 		saveAppConnection({
 			session,
 			existingApp,
 			shouldLink,
 			updateData: {
-				credentials: {
-					accessToken,
-					refreshToken: refreshToken || existingApp?.credentials?.refreshToken || null
-				},
+				credentials: nextCredentials,
 				account,
 				expiresAt,
 				scopes: scopes || existingApp?.scopes,
@@ -823,13 +988,11 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 			createData: {
 				userId: session.userId,
 				provider: provider.id,
+				protocol,
 				type: 'oauth',
 				name: oauthState.name || provider.name,
 				account,
-				credentials: {
-					accessToken,
-					refreshToken: refreshToken || null
-				},
+				credentials: nextCredentials,
 				expiresAt,
 				scopes: scopes || null,
 				...(normalizedBaseUrl && { baseUrl: normalizedBaseUrl }),
@@ -839,8 +1002,8 @@ function createAppsApi ({ db, common, providers, shell = true }) {
 		})
 		return {
 			updated: Boolean(existingApp),
-			providerName: provider.name,
-			account,
+			providerName: oauthState.name || provider.name,
+			account: account || normalizedBaseUrl || provider.id,
 			linked: shouldLink,
 			sessionName: session.name || 'Current Session',
 			...(oauthState.returnUrl ? { returnUrl: oauthState.returnUrl } : {})

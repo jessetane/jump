@@ -85,7 +85,8 @@
 				<div class="form-group">
 					<label for="auth-type">Authentication</label>
 					<select id="auth-type" name="authType">
-						<option value="bearer">Bearer token</option>
+						<option value="none" id="auth-none-opt" hidden>None (no authentication)</option>
+						<option value="bearer" selected>Bearer token</option>
 						<option value="basic">HTTP Basic</option>
 						<option value="headers">Header</option>
 						<option value="query">Query parameter</option>
@@ -154,9 +155,11 @@
 
 			function updateProviderHint () {
 				const slug = document.getElementById('provider').value.trim().toLowerCase()
+				const isMcp = initData.protocol === 'mcp'
+				const suffix = isMcp ? '_mcp' : '_http'
 				document.getElementById('provider-hint').textContent = slug
-					? `Exposes tool "${slug}_http" and route "/api/${slug}/*"`
-					: 'Sets the MCP tool name (<provider>_http)'
+					? (isMcp ? `Exposes tool "${slug}_mcp"` : `Exposes tool "${slug}_http" and route "/api/${slug}/*"`)
+					: `Sets the MCP tool name (<provider>${suffix})`
 			}
 
 			function setAuthMode (mode) {
@@ -178,6 +181,9 @@
 			}
 
 			function buildCredentials (mode) {
+				if (mode === 'none') {
+					return null
+				}
 				if (mode === 'bearer') {
 					return document.getElementById('bearer-token').value
 				}
@@ -289,6 +295,9 @@
 				if (initData.name) document.getElementById('app-name').value = initData.name
 				if (initData.baseUrl) document.getElementById('base-url').value = initData.baseUrl
 				if (initData.docs) document.getElementById('app-docs').value = initData.docs
+				if (initData.protocol === 'mcp') {
+					document.getElementById('auth-none-opt').hidden = false
+				}
 				if (initData.updateMode) {
 					providerEl.readOnly = true
 					subtitleEl.textContent = `Update ${initData.name || initData.provider || 'app'} credentials`

@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
+import { CREATE_STATES_SQL, stateOauthContext } from '../db/states.js'
 import { useServer, testDbPath, createTestSession, withEnv, mcp, req, db, utilMod, cryptoMod } from './helpers.js'
 
 useServer()
@@ -141,11 +142,12 @@ test('encryption key sources, rotation across restarts, and VACUUM scrubbing of 
 		try {
 			diyDb.exec('PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;')
 			diyDb.exec(APP_DDL)
+			diyDb.exec(CREATE_STATES_SQL)
 			await withEnv({ ENCRYPTION_KEY: '', CREDENTIALS_DIRECTORY: undefined }, () => {
-				db.apps.initKeys(diyDb)
+				db.initKeys(diyDb)
 				assert.equal(fs.existsSync(`${diyPath}.key`), true)
 				fs.chmodSync(`${diyPath}.key`, 0o644)
-				db.apps.initKeys(diyDb)
+				db.initKeys(diyDb)
 				assert.equal(fs.statSync(`${diyPath}.key`).mode & 0o777, 0o600, 'initKeys tightens permissive .key permissions')
 				const ctOld = cryptoMod.encryptSecret(JSON.stringify({ headers: { authorization: 'Bearer sk_diy_rot' } }), cryptoMod.secretContext('app-1', 'stripe', 'static'))
 				const now = new Date().toISOString()
@@ -154,7 +156,7 @@ test('encryption key sources, rotation across restarts, and VACUUM scrubbing of 
 				assert.equal(fs.readFileSync(diyPath).includes(ctOld), true)
 				fs.renameSync(`${diyPath}.key`, `${diyPath}.key.old`)
 				fs.writeFileSync(`${diyPath}.key`, `${k2}\n`, { mode: 0o600 })
-				db.apps.initKeys(diyDb)
+				db.initKeys(diyDb)
 				diyDb.exec('PRAGMA wal_checkpoint(FULL);')
 				for (const f of [diyPath, `${diyPath}-wal`].filter(p => fs.existsSync(p))) {
 					assert.equal(fs.readFileSync(f).includes(ctOld), false, `VACUUM must scrub old ciphertext from ${f}`)
@@ -170,13 +172,14 @@ test('encryption key sources, rotation across restarts, and VACUUM scrubbing of 
 		try {
 			tpmDb.exec('PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;')
 			tpmDb.exec(APP_DDL)
+			tpmDb.exec(CREATE_STATES_SQL)
 			const credFile = `${utilMod.APP_NAME}.key`
 			const oldCredFile = `${utilMod.APP_NAME}.key.old`
 			await withEnv({ CREDENTIALS_DIRECTORY: credDir, ENCRYPTION_KEY: undefined }, () => {
-				assert.throws(() => db.apps.initKeys(tpmDb), /Missing systemd credential/)
+				assert.throws(() => db.initKeys(tpmDb), /Missing systemd credential/)
 				assert.equal(fs.existsSync(`${tpmDbPath}.key`), false)
 				fs.writeFileSync(path.join(credDir, credFile), `${k1}\n`, { mode: 0o600 })
-				db.apps.initKeys(tpmDb)
+				db.initKeys(tpmDb)
 				assert.equal(fs.existsSync(`${tpmDbPath}.key`), false)
 				const ctx = cryptoMod.secretContext('tpm-1', 'stripe', 'static')
 				const now = new Date().toISOString()
@@ -187,13 +190,13 @@ test('encryption key sources, rotation across restarts, and VACUUM scrubbing of 
 				)
 				fs.renameSync(path.join(credDir, credFile), path.join(credDir, oldCredFile))
 				fs.writeFileSync(path.join(credDir, credFile), `${k2}\n`, { mode: 0o600 })
-				db.apps.initKeys(tpmDb)
+				db.initKeys(tpmDb)
 				fs.rmSync(path.join(credDir, oldCredFile))
-				db.apps.initKeys(tpmDb)
+				db.initKeys(tpmDb)
 				const ctNew = tpmDb.prepare("SELECT credentials FROM apps WHERE id = 'tpm-1'").get().credentials
 				assert.deepEqual(JSON.parse(cryptoMod.decryptSecret(ctNew, ctx)), { headers: { authorization: 'Bearer sk_tpm' } })
 				fs.writeFileSync(path.join(credDir, credFile), `${k1}\n`, { mode: 0o600 })
-				assert.throws(() => db.apps.initKeys(tpmDb), /unable to authenticate/i)
+				assert.throws(() => db.initKeys(tpmDb), /unable to authenticate/i)
 			})
 		} finally {
 			tpmDb.close()
@@ -201,8 +204,9 @@ test('encryption key sources, rotation across restarts, and VACUUM scrubbing of 
 		const memDb = new DatabaseSync(':memory:')
 		try {
 			memDb.exec(APP_DDL)
+			memDb.exec(CREATE_STATES_SQL)
 			await withEnv({ CREDENTIALS_DIRECTORY: undefined, ENCRYPTION_KEY: undefined }, () => {
-				db.apps.initKeys(memDb)
+				db.initKeys(memDb)
 				assert.equal(fs.existsSync(':memory:.key'), false)
 				const now = new Date().toISOString()
 				memDb.prepare("INSERT INTO apps (id, user_id, provider, type, credentials, created, updated) VALUES ('m1', 'u1', 'google', 'oauth', ?, ?, ?)").run(
@@ -210,10 +214,42 @@ test('encryption key sources, rotation across restarts, and VACUUM scrubbing of 
 					now,
 					now
 				)
-				assert.throws(() => db.apps.initKeys(memDb), /Missing encryption key for encrypted in-memory database/)
+				assert.throws(() => db.initKeys(memDb), /Missing encryption key for encrypted in-memory database/)
 			})
 		} finally {
 			memDb.close()
+		}
+		const stateOnlyDb = new DatabaseSync(':memory:')
+		try {
+			const sharedKey = fs.readFileSync(`${testDbPath}.key`, 'utf8').trim()
+			cryptoMod.loadKeys({ dbPath: testDbPath, encrypted: true })
+			stateOnlyDb.exec('CREATE TABLE users (id TEXT PRIMARY KEY);')
+			stateOnlyDb.exec(APP_DDL)
+			stateOnlyDb.exec(CREATE_STATES_SQL)
+			const stateCtx = stateOauthContext('st-1', 'mcp-prov')
+			const stateCt = cryptoMod.encryptSecret(JSON.stringify({ clientSecret: 'sec_state' }), stateCtx)
+			stateOnlyDb.prepare("INSERT INTO states (id, token_hash, type, payload, expires_at, created) VALUES ('st-1', 'hash-1', 'state', ?, ?, ?)").run(
+				JSON.stringify({ provider: 'mcp-prov', oauthMeta: stateCt }),
+				Date.now() + 60000,
+				new Date().toISOString()
+			)
+			await withEnv({ CREDENTIALS_DIRECTORY: undefined, ENCRYPTION_KEY: undefined }, () => {
+				assert.throws(() => db.initKeys(stateOnlyDb), /Missing encryption key for encrypted in-memory database/)
+			})
+			await withEnv({ CREDENTIALS_DIRECTORY: undefined, ENCRYPTION_KEY: `${k2},${sharedKey}` }, () => {
+				db.initKeys(stateOnlyDb)
+			})
+			const rotatedPayload = JSON.parse(stateOnlyDb.prepare("SELECT payload FROM states WHERE id = 'st-1'").get().payload)
+			assert.notEqual(rotatedPayload.oauthMeta, stateCt)
+			await withEnv({ CREDENTIALS_DIRECTORY: undefined, ENCRYPTION_KEY: k2 }, () => {
+				db.initKeys(stateOnlyDb)
+				assert.deepEqual(JSON.parse(db.keyring.decryptSecret(rotatedPayload.oauthMeta, stateCtx)), { clientSecret: 'sec_state' })
+			})
+		} finally {
+			stateOnlyDb.close()
+			await withEnv({ CREDENTIALS_DIRECTORY: undefined, ENCRYPTION_KEY: undefined }, () => {
+				db.keyring.loadKeys({ dbPath: testDbPath, encrypted: true })
+			})
 		}
 		cryptoMod.loadKeys({ dbPath: testDbPath, encrypted: true })
 		const { user } = createTestSession({ account: 'env-rot@example.com' })

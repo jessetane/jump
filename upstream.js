@@ -18,8 +18,11 @@ export {
 	isTextBodyMime,
 	isFormContentType,
 	readResponseBody,
+	buildDecompressTransforms,
+	fileTooLargeError,
 	sanitizeCallerHeaders,
 	extractRequestId,
+	resolveRedirectTarget,
 	stripLocationAuth,
 	toAuthEntries,
 	attachAuth,
@@ -140,8 +143,7 @@ function isFormContentType (contentType) {
 	return parseMimeType(contentType) === 'application/x-www-form-urlencoded'
 }
 
-async function readResponseBody (source, maxBytes) {
-	if (!source) return Buffer.alloc(0)
+function buildDecompressTransforms (source) {
 	const codings = parseContentCodings(source.headers)
 	for (const coding of codings) {
 		if (!createDecompressor(coding)) {
@@ -149,6 +151,12 @@ async function readResponseBody (source, maxBytes) {
 			throw httpError(502, `Unsupported upstream Content-Encoding: ${coding}`)
 		}
 	}
+	return codings.reverse().map(c => createDecompressTransform(c))
+}
+
+async function readResponseBody (source, maxBytes) {
+	if (!source) return Buffer.alloc(0)
+	const transforms = buildDecompressTransforms(source)
 	const chunks = []
 	let totalBytes = 0
 	const collector = new Writable({
@@ -164,7 +172,7 @@ async function readResponseBody (source, maxBytes) {
 		}
 	})
 	try {
-		await pipeline(source, ...codings.reverse().map(c => createDecompressTransform(c)), collector)
+		await pipeline(source, ...transforms, collector)
 	} catch (err) {
 		throw normalizeUpstreamError(err)
 	}
@@ -394,6 +402,25 @@ function sendUpstreamHop (targetUrl, { method, headers, body, bodyStream, timeou
 	})
 }
 
+function resolveRedirectTarget (location, curUrl, hop, queryEntries = []) {
+	if (hop >= MAX_REDIRECT_HOPS) {
+		throw httpError(502, `Too many upstream redirects (exceeded ${MAX_REDIRECT_HOPS})`)
+	}
+	let nextParsed
+	try {
+		nextParsed = new URL(location, curUrl)
+	} catch {
+		throw httpError(502, 'Invalid upstream redirect Location')
+	}
+	if (nextParsed.username || nextParsed.password || !validateBaseUrl(nextParsed.origin)) {
+		throw httpError(403, `Blocked unsafe upstream redirect target: ${nextParsed.origin}`)
+	}
+	if (queryEntries.length > 0) {
+		stripQueryAuth(nextParsed, queryEntries)
+	}
+	return nextParsed
+}
+
 async function executeBufferedUpstream ({ credentials, url, method, body, baseHeaders, timeoutMs, maxFileSizeMb = 10, onResponse, onSameOriginRedirect }) {
 	baseHeaders['accept-encoding'] = SUPPORTED_ENCODINGS
 	let curMethod = method
@@ -442,25 +469,11 @@ async function executeBufferedUpstream ({ credentials, url, method, body, baseHe
 		const location = REDIRECT_STATUSES.has(res.statusCode) ? res.headers.location : null
 		if (!location) break
 		res.destroy()
-		if (hop >= MAX_REDIRECT_HOPS) {
-			throw httpError(502, `Too many upstream redirects (exceeded ${MAX_REDIRECT_HOPS})`)
-		}
-		let nextParsed
-		try {
-			nextParsed = new URL(location, curUrl)
-		} catch {
-			throw httpError(502, 'Invalid upstream redirect Location')
-		}
-		if (nextParsed.username || nextParsed.password || !validateBaseUrl(nextParsed.origin)) {
-			throw httpError(403, `Blocked unsafe upstream redirect target: ${nextParsed.origin}`)
-		}
+		const nextParsed = resolveRedirectTarget(location, curUrl, hop, queryEntries)
 		if ((res.statusCode === 303 && curMethod !== 'HEAD') || ((res.statusCode === 301 || res.statusCode === 302) && curMethod === 'POST')) {
 			curMethod = 'GET'
 			curBody = undefined
 			delete baseHeaders['content-type']
-		}
-		if (queryEntries.length > 0) {
-			stripQueryAuth(nextParsed, queryEntries)
 		}
 		curUrl = nextParsed.toString()
 		if (nextParsed.origin !== authOrigin) {

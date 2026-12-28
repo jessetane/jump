@@ -26,6 +26,7 @@ const CREATE_SHARES_SQL = `
 const SHARE_APP_SELECT = `
 	shares.*,
 	app.provider AS app_provider,
+	app.protocol AS app_protocol,
 	app.type AS app_type,
 	app.name AS app_name,
 	app.account AS app_account,
@@ -49,6 +50,7 @@ function format (row) {
 		userId: row.user_id || null,
 		type: 'share',
 		provider: row.app_provider,
+		protocol: row.app_protocol || 'http',
 		appType: row.app_type,
 		name: row.app_name || null,
 		appAccount: row.app_account || null,

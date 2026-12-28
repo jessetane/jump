@@ -926,6 +926,7 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	assert.deepEqual(initData, {
 		code: setupCode,
 		updateMode: false,
+		protocol: 'http',
 		provider: 'stripe',
 		name: 'Billing Prod',
 		baseUrl: 'https://api.stripe.com',
@@ -988,6 +989,7 @@ test('static app browser connect flow supports pre-filled metadata, custom provi
 	assert.deepEqual(rotateInit, {
 		code: rotateCode,
 		updateMode: true,
+		protocol: 'http',
 		provider: 'stripe',
 		name: 'Billing Prod',
 		baseUrl: 'https://api.stripe.com'

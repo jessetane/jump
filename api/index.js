@@ -12,7 +12,7 @@ function createApi ({ db, providers, config = {}, shell: includeShell = config.s
 	const common = createCommon({ db, providers, config })
 	const auth = createAuthApi({ db, common })
 	const users = createUsersApi({ db, auth })
-	const apps = createAppsApi({ db, common, providers, shell: includeShell })
+	const apps = createAppsApi({ db, common, providers, config, shell: includeShell })
 	const proxy = createProxyApi({ db, common, providers, config })
 	const oauth = includeShell ? createOauthApi({ db, common, providers, config }) : null
 	const shell = includeShell ? createShellApi({ db, common, providers, apps, auth, proxy, config }) : null

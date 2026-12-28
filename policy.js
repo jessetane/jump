@@ -2,6 +2,7 @@ import { hasUrlScheme, resolveTargetUrl, hasPathTraversal } from './net.js'
 import { parseMimeType, isJsonMime, serializeFormBody, isPlainObject } from './util.js'
 
 export {
+	ALLOWED_MCP_METHODS,
 	evaluatePolicy,
 	evaluateRules,
 	matchPattern,
@@ -10,9 +11,26 @@ export {
 	validatePolicy
 }
 
-const ALLOWED_RULE_KEYS = new Set(['action', 'methods', 'origin', 'path', 'query', 'body', 'bodyType', 'description'])
-const ALLOWED_HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', '*'])
+const ALLOWED_RULE_KEYS = new Set(['action', 'methods', 'origin', 'path', 'query', 'body', 'bodyType', 'params', 'description'])
+const ALLOWED_HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
+const ALLOWED_MCP_METHODS = new Set(['tools/list', 'tools/call', 'resources/list', 'resources/read', 'prompts/list', 'prompts/get', 'ping'])
+const ALLOWED_MCP_METHOD_PATTERNS = new Set(['tools/*', 'resources/*', 'prompts/*'])
 const ALLOWED_BODY_TYPES = new Set(['json', 'form'])
+
+function isValidMethodEntry (m) {
+	if (!m) return false
+	return m === '*' || ALLOWED_HTTP_METHODS.has(m.toUpperCase()) || ALLOWED_MCP_METHODS.has(m) || ALLOWED_MCP_METHOD_PATTERNS.has(m)
+}
+
+function matchMethod (ruleMethod, reqMethod, isMcp) {
+	if (ruleMethod === '*') return true
+	if (isMcp) {
+		if (ALLOWED_MCP_METHODS.has(ruleMethod)) return ruleMethod === reqMethod
+		if (ALLOWED_MCP_METHOD_PATTERNS.has(ruleMethod)) return reqMethod.startsWith(ruleMethod.slice(0, -1))
+		return false
+	}
+	return ALLOWED_HTTP_METHODS.has(ruleMethod.toUpperCase()) && ruleMethod.toUpperCase() === reqMethod
+}
 
 function isEmptyBody (body) {
 	if (body === undefined || body === null || body === '') return true
@@ -283,11 +301,12 @@ function validatePolicy (policy) {
 		}
 		if (rule.methods !== undefined) {
 			if (!Array.isArray(rule.methods) || rule.methods.length === 0) {
-				return { valid: false, error: `Rule at index ${i} methods must be an array of HTTP method strings` }
+				return { valid: false, error: `Rule at index ${i} methods must be a non-empty array of method strings` }
 			}
 			for (const m of rule.methods) {
-				if (typeof m !== 'string' || !ALLOWED_HTTP_METHODS.has(m.trim().toUpperCase())) {
-					return { valid: false, error: `Rule at index ${i} contains invalid HTTP method "${m}"` }
+				const trimmed = typeof m === 'string' ? m.trim() : ''
+				if (!isValidMethodEntry(trimmed)) {
+					return { valid: false, error: `Rule at index ${i} contains invalid method "${m}"` }
 				}
 			}
 		}
@@ -349,6 +368,25 @@ function validatePolicy (policy) {
 			const bt = typeof rule.bodyType === 'string' ? rule.bodyType.trim().toLowerCase() : ''
 			if (!ALLOWED_BODY_TYPES.has(bt)) {
 				return { valid: false, error: `Rule at index ${i} bodyType must be "json" or "form"` }
+			}
+		}
+		const hasHttpPayloadRule = rule.query !== undefined || rule.body !== undefined || rule.bodyType !== undefined
+		const ruleMethods = rule.methods ? rule.methods.map(m => m.trim()) : null
+		const matchesAnyMcp = !ruleMethods || ruleMethods.some(m => m === '*' || ALLOWED_MCP_METHODS.has(m) || ALLOWED_MCP_METHOD_PATTERNS.has(m))
+		const matchesAnyHttp = !ruleMethods || ruleMethods.some(m => m === '*' || ALLOWED_HTTP_METHODS.has(m.toUpperCase()))
+		if (hasHttpPayloadRule && !matchesAnyHttp) {
+			return { valid: false, error: `Rule at index ${i} query/body cannot be used with MCP-only methods` }
+		}
+		if (rule.params !== undefined) {
+			if (hasHttpPayloadRule) {
+				return { valid: false, error: `Rule at index ${i} cannot combine params with query/body` }
+			}
+			if (!matchesAnyMcp) {
+				return { valid: false, error: `Rule at index ${i} params is only valid with MCP methods` }
+			}
+			if (rule.params !== null) {
+				const paramsErr = validateFieldMap(rule.params, 'params', i, true)
+				if (paramsErr) return { valid: false, error: paramsErr }
 			}
 		}
 		if (rule.description !== undefined && typeof rule.description !== 'string') {
@@ -424,7 +462,11 @@ function evaluateRules (parsedPolicy, req = {}) {
 	if (parsedPolicy.length === 0) {
 		return { allowed: false, reason: 'Empty policy denies all requests' }
 	}
-	const reqMethod = (req.method || 'GET').toUpperCase()
+	const isMcp = ALLOWED_MCP_METHODS.has(req.method)
+	const reqMethod = isMcp ? req.method : (req.method || 'GET').toUpperCase()
+	const evalParams = isMcp && reqMethod === 'tools/call' && isPlainObject(req.params) && isPlainObject(req.params.arguments) && Object.keys(req.params.arguments).length === 0
+		? Object.fromEntries(Object.entries(req.params).filter(([k]) => k !== 'arguments'))
+		: req.params
 	if (typeof req.url === 'string' && hasPathTraversal(req.url)) {
 		return { allowed: false, reason: 'Invalid path: path traversal is not permitted' }
 	}
@@ -443,8 +485,7 @@ function evaluateRules (parsedPolicy, req = {}) {
 	for (const rule of parsedPolicy) {
 		const action = rule.action.toLowerCase()
 		if (rule.methods) {
-			const methods = rule.methods.map(m => m.trim().toUpperCase())
-			if (!methods.includes('*') && !methods.includes(reqMethod)) continue
+			if (!rule.methods.some(m => matchMethod(m.trim(), reqMethod, isMcp))) continue
 		}
 		if (rule.origin) {
 			const ruleOrigin = rule.origin.trim().replace(/\/+$/, '')
@@ -457,12 +498,14 @@ function evaluateRules (parsedPolicy, req = {}) {
 			if (!matchPattern(canonicalNormPath, canonicalPath)) continue
 		}
 		if (rule.query) {
+			if (isMcp) continue
 			if (parsedQuery === undefined) {
 				parsedQuery = parseUrlEncoded(parsedUrl.search.slice(1))
 			}
 			if (!matchFieldMap(rule.query, parsedQuery, action)) continue
 		}
 		if (rule.body !== undefined) {
+			if (isMcp) continue
 			if (rule.body === null) {
 				if (!isEmptyBody(req.body)) continue
 			} else if (typeof rule.body === 'string' || Array.isArray(rule.body)) {
@@ -487,6 +530,15 @@ function evaluateRules (parsedPolicy, req = {}) {
 					continue
 				}
 				if (!matchFieldMap(rule.body, parsedBody, action)) continue
+			}
+		}
+		if (rule.params !== undefined) {
+			if (!isMcp) continue
+			const actualParams = isPlainObject(evalParams) ? evalParams : {}
+			if (rule.params === null) {
+				if (Object.keys(actualParams).length > 0) continue
+			} else if (!matchFieldMap(rule.params, actualParams, action)) {
+				continue
 			}
 		}
 		if (action === 'deny') {

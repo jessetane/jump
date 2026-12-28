@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { hashSecret } from '../crypto.js'
+import { hashSecret, secretContext } from '../crypto.js'
 
-export { createStates }
+export {
+	createStates,
+	CREATE_STATES_SQL,
+	stateOauthContext
+}
 
 const CREATE_STATES_SQL = `
 	CREATE TABLE IF NOT EXISTS states (
@@ -17,9 +21,16 @@ const CREATE_STATES_SQL = `
 	CREATE INDEX IF NOT EXISTS idx_states_expires ON states(expires_at);
 `
 
-function formatState (row, rawState = null) {
+function stateOauthContext (id, provider) {
+	return secretContext(id, provider || '', 'state_oauth')
+}
+
+function formatState (row, rawState = null, keyring = null) {
 	if (!row) return null
 	const meta = row.payload ? JSON.parse(row.payload) : {}
+	const oauthMeta = meta.oauthMeta
+		? JSON.parse(keyring.decryptSecret(meta.oauthMeta, stateOauthContext(row.id, meta.provider)))
+		: null
 	return {
 		id: row.id,
 		state: rawState,
@@ -44,6 +55,8 @@ function formatState (row, rawState = null) {
 		link: typeof meta.link === 'boolean' ? meta.link : null,
 		sessionId: meta.sessionId || null,
 		provider: meta.provider || null,
+		protocol: meta.protocol || null,
+		oauthMeta,
 		ip: meta.ip || null,
 		createdAt: new Date(row.created).getTime()
 	}
@@ -69,17 +82,20 @@ function formatAuthCode (row, code) {
 	}
 }
 
-function createStates ({ sqlite, transaction }) {
+function createStates ({ sqlite, transaction, keyring }) {
 	function insertTokenRow ({ type, userId = null, payload, ttl }) {
 		const id = randomUUID()
 		const raw = randomUUID()
 		const tokenHash = hashSecret(raw)
 		const now = new Date().toISOString()
 		const expiresAt = Date.now() + ttl
+		const storedPayload = payload.oauthMeta
+			? { ...payload, oauthMeta: keyring.encryptSecret(JSON.stringify(payload.oauthMeta), stateOauthContext(id, payload.provider)) }
+			: payload
 		sqlite.prepare(`
 			INSERT INTO states (id, token_hash, type, user_id, payload, expires_at, created)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
-		`).run(id, tokenHash, type, userId, JSON.stringify(payload), expiresAt, now)
+		`).run(id, tokenHash, type, userId, JSON.stringify(storedPayload), expiresAt, now)
 		return raw
 	}
 
@@ -110,6 +126,8 @@ function createStates ({ sqlite, transaction }) {
 			link = null,
 			sessionId = null,
 			provider = null,
+			protocol = null,
+			oauthMeta = null,
 			ip = null,
 			ttl = 15 * 60 * 1000
 		} = opts
@@ -138,6 +156,8 @@ function createStates ({ sqlite, transaction }) {
 				...(typeof link === 'boolean' && { link }),
 				sessionId,
 				provider: provider || null,
+				...(protocol && { protocol }),
+				...(oauthMeta && { oauthMeta }),
 				ip
 			}
 		})
@@ -147,7 +167,7 @@ function createStates ({ sqlite, transaction }) {
 		const tokenHash = hashSecret(state)
 		if (!tokenHash) return null
 		const row = sqlite.prepare("SELECT * FROM states WHERE token_hash = ? AND type = 'state' AND expires_at > ?").get(tokenHash, Date.now())
-		return formatState(row, state)
+		return formatState(row, state, keyring)
 	}
 
 	function consumeState (state, validate = null) {
@@ -155,7 +175,7 @@ function createStates ({ sqlite, transaction }) {
 		if (!tokenHash) return null
 		if (!validate) {
 			const row = sqlite.prepare("DELETE FROM states WHERE token_hash = ? AND type = 'state' AND expires_at > ? RETURNING *").get(tokenHash, Date.now())
-			return formatState(row, state)
+			return formatState(row, state, keyring)
 		}
 		return transaction(() => {
 			const found = getState(state)
@@ -170,7 +190,7 @@ function createStates ({ sqlite, transaction }) {
 	function consumeStateById (id) {
 		if (!id) return null
 		const row = sqlite.prepare("DELETE FROM states WHERE id = ? AND type = 'state' AND expires_at > ? RETURNING *").get(id, Date.now())
-		return formatState(row)
+		return formatState(row, null, keyring)
 	}
 
 	function createAuthCode (opts = {}) {

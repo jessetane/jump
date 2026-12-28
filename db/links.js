@@ -25,7 +25,7 @@ const LINK_SELECT = `
 	SELECT
 		links.session_id, links.app_id, links.share_id, links.policy, links.ceilings,
 		links.created AS link_created, links.updated AS link_updated,
-		apps.user_id AS app_user_id, apps.provider AS app_provider, apps.type AS app_type,
+		apps.user_id AS app_user_id, apps.provider AS app_provider, apps.protocol AS app_protocol, apps.type AS app_type,
 		apps.name AS app_name, apps.account AS app_account, apps.base_url AS app_base_url,
 		apps.credentials AS app_credentials, apps.scopes AS app_scopes,
 		apps.expires_at AS app_expires_at, apps.policy AS app_policy,
@@ -47,6 +47,7 @@ function createLinks ({ sqlite, formatApp }) {
 			id: row.app_id,
 			user_id: row.app_user_id,
 			provider: row.app_provider,
+			protocol: row.app_protocol,
 			type: row.app_type,
 			name: row.app_name,
 			account: row.app_account,

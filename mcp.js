@@ -1,4 +1,5 @@
 import RpcEngine from 'rpc-engine'
+import { ALLOWED_MCP_METHODS } from './policy.js'
 import { parseProviderTool } from './providers/index.js'
 import { getBaseUrl } from './net.js'
 import { APP_NAME, APP_VERSION, CAPABILITIES, assertKeys, getBody, hasCapability, httpError, isPlainObject, sendJson } from './util.js'
@@ -28,7 +29,7 @@ function buildControlActions (api, shell) {
 		list_logs: { cap: null, handle: s ? s.listLogs : api.proxy.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
 		get_app: { cap: null, handle: s ? s.getApp : api.apps.get, props: ['appId'] },
 		list_apps: { cap: 'audit', handle: s ? s.listApps : api.apps.list, props: [] },
-		connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'docs', 'link', 'returnUrl'] },
+		connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'protocol', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'docs', 'link', 'returnUrl'] },
 		disconnect_app: { cap: 'admin', handle: api.apps.disconnect, props: ['appId', 'revoke'] },
 		update_app: { cap: 'admin', handle: api.apps.update, props: ['appId', 'name', 'baseUrl', 'credentials', 'policy', 'docs'] },
 		share_app: { cap: 'admin', handle: s ? s.share : api.apps.share, props: s ? ['appId', 'account', 'provider', 'policy'] : ['appId', 'userId', 'policy'] },
@@ -44,7 +45,7 @@ function buildControlActions (api, shell) {
 
 const POLICY_SCHEMA = {
 	type: ['array', 'null'],
-	description: 'Ordered list of rules evaluated top-to-bottom (first match wins; unmatched requests are denied). Semantics: (1) null or omitted = unrestricted allow-all; [] = deny-all. (2) Within a rule, all present fields (methods, origin, path, query, body) are ANDed; omitted fields match anything. Place specific deny rules BEFORE broader allow rules. (3) Applies to connect_app, update_app, create_session (with linkAppIds), link_app, and share_app; every configured layer (upstream app policy, optional share_app ceiling, parent session ceilings, and session link_app policy) must independently allow each request. (4) Prefer minimal allowlists over denylists.',
+	description: 'Ordered list of rules evaluated top-to-bottom (first match wins; unmatched requests are denied). Semantics: (1) null or omitted = unrestricted allow-all; [] = deny-all. (2) Within a rule, all present fields (methods, origin, path, query, body, params) are ANDed; omitted fields match anything. Place specific deny rules BEFORE broader allow rules. (3) Applies to connect_app, update_app, create_session (with linkAppIds), link_app, and share_app; every configured layer (upstream app policy, optional share_app ceiling, parent session ceilings, and session link_app policy) must independently allow each request. (4) Prefer minimal allowlists over denylists.',
 	items: {
 		type: 'object',
 		required: ['action'],
@@ -57,7 +58,7 @@ const POLICY_SCHEMA = {
 			methods: {
 				type: 'array',
 				items: { type: 'string' },
-				description: 'Case-insensitive HTTP methods (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "*"]). Omit (or use ["*"]) to match all methods.'
+				description: 'HTTP methods (case-insensitive: "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"), MCP methods (case-sensitive: "tools/list", "tools/call", "resources/list", "resources/read", "prompts/list", "prompts/get", "ping", or "tools/*", "resources/*", "prompts/*"), or "*". Omit (or use ["*"]) to match all methods.'
 			},
 			origin: {
 				type: 'string',
@@ -79,6 +80,10 @@ const POLICY_SCHEMA = {
 				type: 'string',
 				enum: ['json', 'form'],
 				description: 'Required serialization format when "body" is a field-map object (invalid otherwise): "json" (default) or "form" (application/x-www-form-urlencoded—use "form" for Stripe, Twilio, Mailgun, etc.). Caveat: if a non-empty payload cannot be parsed as bodyType, an "allow" rule skips it, whereas a "deny" rule FAILS CLOSED and blocks the request immediately so callers cannot bypass field blocks by switching formats.'
+			},
+			params: {
+				type: ['object', 'null'],
+				description: 'Optional MCP JSON-RPC params field-map constraint (nested plain object mirroring JSON params, e.g. { name: "search", arguments: { scope: "public" } } or { uri: "docs://public/**" }, or null to require empty params). For "tools/call", empty arguments ({}) normalize to absent so arguments: null matches omitted or empty arguments. Cannot be combined with query/body/bodyType or HTTP-only methods.'
 			},
 			description: {
 				type: 'string',
@@ -126,8 +131,8 @@ function createMcp ({ db, api, providers, config = {}, shell = config.shell !== 
 		account: { type: 'string', description: 'Login key account or recipient user account identifier (e.g. email, username, or "provider:account").' },
 		baseUrl: { type: 'string', description: 'Optional upstream base URL for custom or static-credential apps in connect_app and update_app (e.g. "https://api.stripe.com").' },
 		credentials: {
-			type: ['string', 'object'],
-			description: 'Upstream static credentials for connect_app and update_app (omit on connect_app to return a browser URL so the user can submit keys without exposing them to the model): pass a string shorthand "<token>" for Bearer auth, or a structured object { bearer?, basic?, headers?, query? } where bearer is "<token>", basic is "user:pass", headers is { [name]: value } (e.g. { "x-api-key": "sk-ant-..." }), and query is { [name]: value }.',
+			type: ['string', 'object', 'null'],
+			description: 'Upstream static credentials for connect_app and update_app (omit on connect_app to return a browser URL so the user can submit keys without exposing them to the model; pass null on protocol "mcp" apps for unauthenticated servers): pass a string shorthand "<token>" for Bearer auth, or a structured object { bearer?, basic?, headers?, query? } where bearer is "<token>", basic is "user:pass", headers is { [name]: value } (e.g. { "x-api-key": "sk-ant-..." }), and query is { [name]: value }.',
 			properties: {
 				bearer: { type: 'string', description: 'Bearer token sent as Authorization: Bearer <token>.' },
 				basic: { type: 'string', description: 'HTTP Basic credentials in "user:pass" format.' },
@@ -135,8 +140,9 @@ function createMcp ({ db, api, providers, config = {}, shell = config.shell !== 
 				query: { type: 'object', description: 'URL query parameters to attach on upstream requests (e.g. { ApiKey: "..." }).' }
 			}
 		},
-		provider: { type: 'string', description: isAdmin ? (shell ? 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_http), sign-in OAuth provider (for share_app, unshare_app, link_login, unlink_login), or log filter (for list_logs).' : 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_http) or log filter (for list_logs).') : 'Upstream provider namespace filter for list_logs (e.g. "google", "stripe").' },
-		type: { type: 'string', enum: ['oauth', 'static'], description: 'Optional auth type for connect_app. Defaults to "oauth" for built-in OAuth providers (when credentials are omitted) and "static" otherwise; set "static" to connect a static key or launch the browser credential form for an OAuth or unspecified provider.' },
+		provider: { type: 'string', description: isAdmin ? (shell ? 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_http or <provider>_mcp), sign-in OAuth provider (for share_app, unshare_app, link_login, unlink_login), or log filter (for list_logs).' : 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_http or <provider>_mcp) or log filter (for list_logs).') : 'Upstream provider namespace filter for list_logs (e.g. "google", "stripe").' },
+		protocol: { type: 'string', enum: ['http', 'mcp'], description: 'Optional upstream protocol for connect_app. Defaults to "http" (exposes <provider>_http); set "mcp" for upstream remote MCP servers (exposes <provider>_mcp).' },
+		type: { type: 'string', enum: ['oauth', 'static'], description: 'Optional auth type for connect_app. Defaults to "oauth" for built-in OAuth providers (when credentials are omitted) and "static" otherwise; for protocol "mcp", omitting type and credentials auto-discovers OAuth/DCR and falls back to the browser setup form.' },
 		services: { type: 'array', items: { type: 'string' }, description: servicesDesc },
 		policy: POLICY_SCHEMA,
 		docs: { type: ['string', 'null'], description: 'Optional API documentation or endpoint cheat-sheet (e.g. Markdown or OpenAPI summary, max 256 KB) pinned to this app for agents; pass null to clear.' },
@@ -181,13 +187,38 @@ function createMcp ({ db, api, providers, config = {}, shell = config.shell !== 
 	}
 }
 
-function buildProviderTool (providerName, providerLinks = [], { base = '' } = {}) {
+function buildProviderTool (providerName, providerLinks = [], { base = '', protocol = 'http' } = {}) {
 	const provider = providers.getProvider(providerName)
 	const id = provider.id
 	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true, includeDocs: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
 	const docsHint = providerLinks.some(l => l.app?.hasDocs) ? ' Call control({ action: "get_app", appId }) to read pinned API docs.' : ''
 	const multi = providerLinks.length > 1
+	if (protocol === 'mcp') {
+		return {
+			name: `${id}_mcp`,
+			description: `Proxy JSON-RPC calls to linked ${provider.name} MCP server(s). Start with method "tools/list" to discover available tools, then call "tools/call" with { name, arguments }. Automatically attaches configured credentials and enforces session policies.${appsHint}${docsHint}`,
+			inputSchema: {
+				type: 'object',
+				properties: {
+					method: {
+						type: 'string',
+						enum: [...ALLOWED_MCP_METHODS],
+						description: 'MCP JSON-RPC method to invoke upstream.'
+					},
+					params: {
+						type: 'object',
+						description: 'Optional MCP method params (for "tools/call", pass { name, arguments }).'
+					},
+					app: {
+						type: 'string',
+						description: `${multi ? 'Target' : 'Optional target'} ${provider.name} MCP app ID${multi ? ' (required when multiple apps are linked).' : '.'}`
+					}
+				},
+				required: multi ? ['method', 'app'] : ['method']
+			}
+		}
+	}
 	const extra = `${multi ? ' and X-Upstream-App: <id>' : ''} (mint via control create_session)`
 	const httpHint = base
 		? ` Direct HTTP (code mode): ${base}/api/${id}/<url> with Authorization: Bearer <token>${extra}.`
@@ -254,8 +285,8 @@ function formatError (err, toolName = 'tool') {
 		}
 	}
 	console.warn(`[mcp] ${toolName} error (${err.status}): ${err.message}`)
-	const providerId = err.upstream ? parseProviderTool(toolName) : null
-	const prefix = providerId ? `${providers.getProvider(providerId).name} API Error (${err.status}): ` : ''
+	const parsedTool = err.upstream ? parseProviderTool(toolName) : null
+	const prefix = parsedTool ? `${providers.getProvider(parsedTool.provider).name} ${parsedTool.protocol === 'mcp' ? 'MCP' : 'API'} Error (${err.status}): ` : ''
 	return {
 		isError: true,
 		content: [{ type: 'text', text: `${prefix}${err.message}` }]
@@ -283,12 +314,17 @@ async function executeTool (name, args = {}, auth, appUrl) {
 			const result = await spec.handle(auth, actionArgs, appUrl)
 			return { content: formatContent(result) }
 		}
-		const provider = parseProviderTool(name)
-		if (!provider) {
+		const parsedTool = parseProviderTool(name)
+		if (!parsedTool) {
 			throw httpError(400, `Unknown tool: ${name}`)
 		}
+		if (parsedTool.protocol === 'mcp') {
+			assertKeys(args, ['method', 'params', 'app'])
+			const result = await api.proxy.mcp({ ...args, provider: parsedTool.provider }, auth)
+			return { content: formatContent(result) }
+		}
 		assertKeys(args, ['url', 'method', 'body', 'headers', 'app'])
-		const result = await api.proxy.request({ ...args, provider }, auth)
+		const result = await api.proxy.request({ ...args, provider: parsedTool.provider }, auth)
 		return { content: formatContent(result) }
 	} catch (err) {
 		return formatError(err, typeof name === 'string' && name ? name : 'tools/call')
@@ -302,19 +338,20 @@ function getAvailableTools (session, base) {
 	for (const link of links) {
 		const p = link.app?.provider
 		if (!p) continue
-		if (!grouped.has(p)) grouped.set(p, [])
-		grouped.get(p).push(link)
+		const protocol = link.app?.protocol || 'http'
+		const key = `${p}:${protocol}`
+		if (!grouped.has(key)) grouped.set(key, { provider: p, protocol, links: [] })
+		grouped.get(key).links.push(link)
 	}
-	const opts = { base }
-	for (const [providerName, providerLinks] of grouped.entries()) {
-		list.push(buildProviderTool(providerName, providerLinks, opts))
+	for (const { provider: providerName, protocol, links: providerLinks } of grouped.values()) {
+		list.push(buildProviderTool(providerName, providerLinks, { base, protocol }))
 	}
 	return list
 }
 
 function buildServerInstructions (session, base) {
 	const lines = [
-		`Proxies upstream APIs with server-held credentials and session policies. Use <provider>_http for small standalone calls (or when code execution is not available); for multi-step workflows, cross-app syncs, bulk queries, loops, or binary/multipart payloads, prefer ephemeral scripts (code mode) making HTTP calls directly against ${base}/api/<provider>/<url> with Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider) to maximize speed and minimize turns and token usage.`
+		`Proxies upstream HTTP APIs and MCP servers with server-held credentials and session policies. Use <provider>_http for small standalone HTTP calls and <provider>_mcp for upstream MCP servers; for multi-step workflows, cross-app syncs, bulk queries, loops, or binary/multipart payloads, prefer ephemeral scripts (code mode) making HTTP calls directly against ${base}/api/<provider>/<url> with Authorization: Bearer <token> (and X-Upstream-App: <id> when multiple apps share a provider) to maximize speed and minimize turns and token usage.`
 	]
 	if (hasCapability(session, 'admin')) {
 		lines.push('Use control for sessions, apps, shares, policies, and logs; for script tokens, mint a child session via create_session using <provider>_http [id=...], minimal policy, and ttl (e.g. 300).')

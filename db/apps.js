@@ -13,6 +13,7 @@ const CREATE_APPS_SQL = `
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
 		provider TEXT NOT NULL,
+		protocol TEXT NOT NULL DEFAULT 'http',
 		type TEXT NOT NULL,
 		name TEXT,
 		account TEXT,
@@ -34,23 +35,12 @@ function hasDocsSql (column = 'docs') {
 }
 
 const APP_SUMMARY_SELECT = `
-	id, user_id, provider, type, name, account, base_url, credentials,
+	id, user_id, provider, protocol, type, name, account, base_url, credentials,
 	scopes, expires_at, policy, ${hasDocsSql('docs')} AS has_docs,
 	created, updated
 `
 
-function vacuumDatabase (targetDb) {
-	if (targetDb.isTransaction) return
-	const prevUmask = process.umask(0o077)
-	try {
-		targetDb.exec('VACUUM;')
-		targetDb.exec('PRAGMA wal_checkpoint(TRUNCATE);')
-	} finally {
-		process.umask(prevUmask)
-	}
-}
-
-function createApps ({ sqlite, transaction, keyring, config = {} }) {
+function createApps ({ sqlite, transaction, keyring }) {
 	function serializeCredentials (credentials, { id, provider, type }) {
 		if (!isPlainObject(credentials) || Object.keys(credentials).length === 0) return null
 		return keyring.encryptSecret(JSON.stringify(credentials), secretContext(id, provider, type))
@@ -68,6 +58,7 @@ function createApps ({ sqlite, transaction, keyring, config = {} }) {
 			id: row.id,
 			userId: row.user_id,
 			provider: row.provider,
+			protocol: row.protocol || 'http',
 			type: row.type,
 			name: row.name,
 			account: row.account || null,
@@ -83,40 +74,15 @@ function createApps ({ sqlite, transaction, keyring, config = {} }) {
 		}
 	}
 
-	function initKeys (targetDb = sqlite) {
-		const dbList = targetDb.prepare('PRAGMA database_list').get()
-		const dbPath = dbList && 'file' in dbList ? (dbList.file || ':memory:') : (config.dbPath || './data.db')
-		const rows = targetDb.prepare(`
-			SELECT id, provider, type, credentials
-			FROM apps
-			WHERE credentials IS NOT NULL
-		`).all()
-		const keys = keyring.loadKeys({ dbPath, encrypted: rows.length > 0 })
-		const updates = []
-		for (const row of rows) {
-			const context = secretContext(row.id, row.provider, row.type)
-			const { plaintext, keyIndex } = keyring.openSecret(row.credentials, context, keys)
-			if (keyIndex > 0) {
-				updates.push({ id: row.id, credentials: keyring.encryptSecret(plaintext, context, keys) })
-			}
-		}
-		if (updates.length === 0) return
-		transaction(() => {
-			const stmt = targetDb.prepare('UPDATE apps SET credentials = ? WHERE id = ?')
-			for (const u of updates) {
-				stmt.run(u.credentials, u.id)
-			}
-		}, targetDb)
-		vacuumDatabase(targetDb)
-	}
-
 	function init () {
 		sqlite.exec(CREATE_APPS_SQL)
 		const cols = sqlite.prepare("PRAGMA table_info('apps')").all()
 		if (!cols.some(c => c.name === 'docs')) {
 			sqlite.exec('ALTER TABLE apps ADD COLUMN docs TEXT;')
 		}
-		initKeys(sqlite)
+		if (!cols.some(c => c.name === 'protocol')) {
+			sqlite.exec("ALTER TABLE apps ADD COLUMN protocol TEXT NOT NULL DEFAULT 'http';")
+		}
 	}
 
 	function create (opts = {}) {
@@ -124,6 +90,7 @@ function createApps ({ sqlite, transaction, keyring, config = {} }) {
 			id = randomUUID(),
 			userId,
 			provider,
+			protocol = 'http',
 			type,
 			name = null,
 			account = null,
@@ -137,9 +104,9 @@ function createApps ({ sqlite, transaction, keyring, config = {} }) {
 		const encryptedCreds = serializeCredentials(credentials, { id, provider, type })
 		const now = new Date().toISOString()
 		sqlite.prepare(`
-			INSERT INTO apps (id, user_id, provider, type, name, account, base_url, credentials, scopes, expires_at, policy, docs, created, updated)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`).run(id, userId, provider, type, name, account, baseUrl, encryptedCreds, scopes, expiresAt, serializePolicy(policy), docs, now, now)
+			INSERT INTO apps (id, user_id, provider, protocol, type, name, account, base_url, credentials, scopes, expires_at, policy, docs, created, updated)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`).run(id, userId, provider, protocol, type, name, account, baseUrl, encryptedCreds, scopes, expiresAt, serializePolicy(policy), docs, now, now)
 		return get(id)
 	}
 
@@ -211,7 +178,6 @@ function createApps ({ sqlite, transaction, keyring, config = {} }) {
 
 	return {
 		init,
-		initKeys,
 		format,
 		create,
 		get,

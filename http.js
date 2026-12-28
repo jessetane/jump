@@ -170,8 +170,8 @@ function createHttp ({ api, config = {}, shell = config.shell !== false }) {
 			GET (req, res, { token, query }) {
 				sendJson(res, shell ? api.shell.listApps(token, query) : api.apps.list(token, query))
 			},
-			POST (req, res, { token, body }) {
-				sendJson(res, api.apps.connect(token, body, baseUrl(req)), 201)
+			async POST (req, res, { token, body }) {
+				sendJson(res, await api.apps.connect(token, body, baseUrl(req)), 201)
 			},
 			item: {
 				idKey: 'appId',

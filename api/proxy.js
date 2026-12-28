@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { evaluateRules, validatePolicy } from '../policy.js'
+import { ALLOWED_MCP_METHODS, evaluateRules, validatePolicy } from '../policy.js'
 import {
 	BODILESS_STATUSES,
 	STRIPPED_RESPONSE_HEADERS,
@@ -18,7 +18,8 @@ import {
 	stripLocationAuth,
 	toAuthEntries
 } from '../upstream.js'
-import { assertKeys, getRawBody, hasCapability, httpError, isJsonMime, optionalString, parseMimeType, parsePositiveNumber, parseUserAgent, requireBoolean, requireNonEmptyString } from '../util.js'
+import { callUpstreamMcp } from '../upstream-mcp.js'
+import { assertKeys, getRawBody, hasCapability, httpError, isJsonMime, isPlainObject, optionalString, parseMimeType, parsePositiveNumber, parseUserAgent, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
 	createProxyApi,
@@ -28,6 +29,7 @@ export {
 const DEFAULT_TIMEOUT_MS = 60000
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
 const PROXY_REQUEST_KEYS = ['provider', 'url', 'method', 'body', 'headers', 'app']
+const PROXY_MCP_KEYS = ['provider', 'method', 'params', 'app']
 const STREAM_EXTRA_STRIPPED_HEADERS = new Set(['x-api-key', 'x-upstream-app'])
 
 function formatLinkedApps (providerLinks, provider, { includeBaseUrl = false, includeDocs = false } = {}) {
@@ -46,11 +48,11 @@ function formatLinkedApps (providerLinks, provider, { includeBaseUrl = false, in
 	}).filter(Boolean)
 }
 
-function resolveTargetLink (providerLinks, rawApp, provider) {
+function resolveTargetLink (providerLinks, rawApp, provider, protocol = 'http') {
 	if (rawApp === undefined || rawApp === null) {
 		if (providerLinks.length === 1) return providerLinks[0]
 		const labels = formatLinkedApps(providerLinks, provider).join(', ')
-		throw httpError(400, `Multiple ${provider.name} apps linked to session (${labels}); specify app`)
+		throw httpError(400, `Multiple ${provider.name}${protocol === 'mcp' ? ' MCP' : ''} apps linked to session (${labels}); specify app`)
 	}
 	const id = requireNonEmptyString(rawApp, 'app')
 	const target = providerLinks.find(l => l.targetId === id)
@@ -69,38 +71,43 @@ function normalizeMethod (method) {
 }
 
 function createProxyApi ({ db, common, providers, config = {} }) {
-	function resolveUpstreamContext (session, provider, rawApp, url, baseHeaders) {
+	function collectPolicies (targetLink, upstreamApp) {
+		const policies = []
+		for (const [rawPolicy, fallbackMsg] of [
+			[upstreamApp.policy || null, 'Operation not permitted by app policy'],
+			[targetLink.share?.policy || null, 'Operation not permitted by shared app policy'],
+			...targetLink.ceilings.map(p => [p, 'Operation not permitted by parent session policy']),
+			[targetLink.policy, 'Operation not permitted by session policy']
+		]) {
+			if (!rawPolicy) continue
+			const check = validatePolicy(rawPolicy)
+			if (!check.valid) {
+				policies.push({ error: check.error || fallbackMsg })
+			} else if (check.policy) {
+				policies.push({ rules: check.policy, fallbackMsg })
+			}
+		}
+		return policies
+	}
+
+	function resolveUpstreamContext (session, provider, rawApp, url, baseHeaders, protocol = 'http') {
 	const links = db.links.listBySessionId(session.id)
-	const providerLinks = links.filter(l => l.app?.provider === provider.id)
+	const providerLinks = links.filter(l => l.app?.provider === provider.id && (l.app?.protocol || 'http') === protocol)
 	if (providerLinks.length === 0) {
 		const hint = hasCapability(session, 'admin')
 			? 'Use connect_app or link_app to attach one.'
 			: 'Ask an admin to link one.'
-		throw httpError(403, `No ${provider.name} app linked to session. ${hint}`)
+		throw httpError(403, `No ${provider.name}${protocol === 'mcp' ? ' MCP' : ''} app linked to session. ${hint}`)
 	}
-	const targetLink = resolveTargetLink(providerLinks, rawApp, provider)
+	const targetLink = resolveTargetLink(providerLinks, rawApp, provider, protocol)
 	const targetAppId = targetLink.appId || null
 	const upstreamApp = targetLink.app
-	const resolvedUrl = provider.normalizeTargetUrl(url, upstreamApp)
+	const resolvedUrl = protocol === 'mcp' ? (upstreamApp.baseUrl || '') : provider.normalizeTargetUrl(url, upstreamApp)
 	const contentType = baseHeaders['content-type'] || ''
 	const objectFormat = isFormContentType(contentType) ? 'form' : 'json'
-	const policies = []
-	for (const [rawPolicy, fallbackMsg] of [
-		[upstreamApp.policy || null, 'Operation not permitted by app policy'],
-		[targetLink.share?.policy || null, 'Operation not permitted by shared app policy'],
-		...targetLink.ceilings.map(p => [p, 'Operation not permitted by parent session policy']),
-		[targetLink.policy, 'Operation not permitted by session policy']
-	]) {
-		if (!rawPolicy) continue
-		const check = validatePolicy(rawPolicy)
-		if (!check.valid) {
-			policies.push({ error: check.error || fallbackMsg })
-		} else if (check.policy) {
-			policies.push({ rules: check.policy, fallbackMsg })
-		}
-	}
+	const policies = collectPolicies(targetLink, upstreamApp)
 	const inspectsBody = policies.some(p => p.rules?.some(r => r.body !== undefined))
-	const checkTargetPolicy = (targetUrl, targetMethod, targetBody, targetContentType) => {
+	const checkTargetPolicy = (targetUrl, targetMethod, targetBody, targetContentType, extra = {}) => {
 		const urlCheck = provider.isAllowedUrl(targetUrl, upstreamApp)
 		if (!urlCheck.allowed) {
 			throw httpError(403, urlCheck.reason)
@@ -114,7 +121,8 @@ function createProxyApi ({ db, common, providers, config = {} }) {
 				method: targetMethod,
 				body: targetBody,
 				objectFormat,
-				contentType: targetContentType
+				contentType: targetContentType,
+				...('params' in extra ? { params: extra.params } : {})
 			})
 			if (!check.allowed) {
 				throw httpError(403, `Policy violation: ${check.reason || p.fallbackMsg}`)
@@ -371,6 +379,86 @@ async function stream (opts = {}, auth, req, res) {
 	})
 }
 
+async function mcp (opts = {}, auth) {
+	const session = common.requireSession(auth)
+	assertKeys(opts, PROXY_MCP_KEYS)
+	const providerName = requireNonEmptyString(opts.provider, 'provider')
+	const rpcMethod = requireNonEmptyString(opts.method, 'method')
+	if (!ALLOWED_MCP_METHODS.has(rpcMethod)) {
+		throw httpError(400, `Unsupported MCP method: ${rpcMethod}`)
+	}
+	const params = opts.params === undefined ? {} : opts.params
+	if (!isPlainObject(params)) {
+		throw httpError(400, 'params must be an object')
+	}
+	let toolName = null
+	if (rpcMethod === 'tools/call') {
+		toolName = requireNonEmptyString(params.name, 'params.name')
+		if (params.arguments !== undefined && !isPlainObject(params.arguments)) {
+			throw httpError(400, 'params.arguments must be an object')
+		}
+	}
+	const start = Date.now()
+	const provider = providers.getProvider(providerName)
+	const timeoutMs = parsePositiveNumber(config.upstreamTimeoutMs, 'UPSTREAM_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
+	const logState = {
+		targetAppId: null,
+		resolvedUrl: rpcMethod,
+		allowed: false,
+		credentials: null,
+		requestId: null
+	}
+	const recordLog = (status, error = null) => {
+		const safeError = typeof error === 'string' ? redactCredentialText(error, logState.credentials) : error
+		const safeRequestId = typeof logState.requestId === 'string' ? redactCredentialText(logState.requestId, logState.credentials) : null
+		db.logs.create({
+			userId: session.userId,
+			sessionId: session.id,
+			appId: logState.targetAppId,
+			provider: provider.id,
+			method: 'MCP',
+			url: logState.resolvedUrl,
+			allowed: logState.allowed,
+			status,
+			duration: Date.now() - start,
+			error: safeError,
+			requestId: safeRequestId
+		})
+	}
+	try {
+		const ctx = resolveUpstreamContext(session, provider, opts.app, '', {}, 'mcp')
+		logState.targetAppId = ctx.targetAppId
+		logState.resolvedUrl = toolName ? `${ctx.resolvedUrl}#${toolName}` : `${ctx.resolvedUrl}#${rpcMethod}`
+		ctx.checkTargetPolicy(ctx.resolvedUrl, rpcMethod, undefined, '', { params })
+		logState.allowed = true
+		const credentials = await resolveUpstreamCredentials(session, provider, ctx.targetLink, ctx.upstreamApp)
+		logState.credentials = credentials
+		let upstreamStatus = 200
+		const result = await callUpstreamMcp({
+			url: ctx.resolvedUrl,
+			credentials,
+			method: rpcMethod,
+			params,
+			timeoutMs,
+			maxFileSizeMb: parsePositiveNumber(config.maxFileSizeMb, 'MAX_FILE_SIZE_MB', 10),
+			userAgent: config.userAgent,
+			traceHeaders: provider.traceHeaders,
+			onResponse: ({ status, requestId }) => {
+				upstreamStatus = status
+				logState.requestId = requestId
+			},
+			onSameOriginRedirect: ({ url: nextUrl }) => {
+				ctx.checkTargetPolicy(nextUrl, rpcMethod, undefined, '', { params })
+			}
+		})
+		recordLog(upstreamStatus, null)
+		return result
+	} catch (err) {
+		recordLog(err.status || 502, err.message)
+		throw err
+	}
+}
+
 function parseLogLimit (limit) {
 	if (limit === undefined) return 100
 	if (typeof limit === 'string' && !limit.trim()) {
@@ -406,6 +494,7 @@ function listLogs (token, opts = {}) {
 		formatLinkedApps,
 		request,
 		stream,
+		mcp,
 		listLogs
 	}
 }

@@ -1,7 +1,8 @@
 import { logOauthRedirect } from '../providers/index.js'
 import { parsePolicy, validatePolicy } from '../policy.js'
 import { getBaseUrl } from '../net.js'
-import { hasCapability, httpError, requireNonEmptyString } from '../util.js'
+import { exchangeMcpOAuthCode } from '../upstream-mcp.js'
+import { hasCapability, httpError, parsePositiveNumber, requireNonEmptyString } from '../util.js'
 
 export { createCommon }
 
@@ -17,10 +18,12 @@ function formatUpstreamMeta (app, opts = {}) {
 	const isShare = app.type === 'share'
 	const appType = isShare ? app.appType : app.type
 	const account = isShare ? app.appAccount : app.account
+	const protocol = app.protocol || 'http'
 	const docsFields = 'docs' in opts ? { docs: opts.docs ?? null } : app.hasDocs ? { hasDocs: true } : {}
 	return {
 		id: app.id,
 		provider: app.provider,
+		...(protocol !== 'http' ? { protocol } : {}),
 		type: app.type,
 		name: app.name,
 		...(appType !== 'static' ? { account: account || null } : {}),
@@ -43,6 +46,7 @@ function formatLinkApp (link, opts = {}) {
 			...formatUpstreamMeta({
 				id: link.share.id,
 				provider: link.app.provider,
+				protocol: link.app.protocol,
 				type: 'share',
 				appType: link.app.type,
 				name: link.app.name,
@@ -221,12 +225,60 @@ function createCommon ({ db, providers, config = {} }) {
 			}
 			throw httpError(400, `OAuth Error: ${errorName}`, { logDetail })
 		}
+		const callbackUrl = `${base}/oauth/callback`
+		if (oauthState.protocol === 'mcp') {
+			if (oauthState.mode !== 'connect' && oauthState.mode !== null) {
+				throw httpError(403, 'Invalid OAuth state for MCP connect.', { logDetail: 'GET /oauth/callback rejected: invalid MCP state mode' })
+			}
+			const meta = oauthState.oauthMeta
+			if (!meta?.tokenEndpoint || !meta?.codeVerifier) {
+				throw httpError(403, 'Invalid or incomplete MCP OAuth state.', { logDetail: 'GET /oauth/callback rejected: incomplete MCP oauthMeta' })
+			}
+			let tokenData
+			try {
+				tokenData = await exchangeMcpOAuthCode({
+					tokenEndpoint: meta.tokenEndpoint,
+					code,
+					redirectUri: callbackUrl,
+					codeVerifier: meta.codeVerifier,
+					clientId: meta.clientId,
+					clientSecret: meta.clientSecret || null,
+					resource: meta.resource || null,
+					timeoutMs: parsePositiveNumber(config.oauthTimeoutMs, 'OAUTH_TIMEOUT_MS', 30000),
+					maxFileSizeMb: parsePositiveNumber(config.maxFileSizeMb, 'MAX_FILE_SIZE_MB', 10),
+					userAgent: config.userAgent
+				})
+			} catch (err) {
+				if (!err.status || err.status === 500) throw err
+				console.error(`${oauthState.provider} MCP token exchange failed:`, err.message)
+				throw httpError(err.status === 504 ? 504 : 502, err.message)
+			}
+			const provider = { id: oauthState.provider, name: oauthState.name || oauthState.provider }
+			return {
+				provider,
+				oauthState,
+				exchanged: {
+					accessToken: tokenData.access_token,
+					refreshToken: tokenData.refresh_token || null,
+					expiresAt: tokenData.expires_in ? Date.now() + (tokenData.expires_in * 1000) : null,
+					scopes: tokenData.scope || null,
+					account: null,
+					baseUrl: oauthState.baseUrl,
+					oauthMeta: {
+						tokenEndpoint: meta.tokenEndpoint,
+						revocationEndpoint: meta.revocationEndpoint || null,
+						clientId: meta.clientId,
+						clientSecret: meta.clientSecret || null,
+						resource: meta.resource || null
+					}
+				}
+			}
+		}
 		const provider = providers.getProvider(oauthState.provider)
 		const callbackRole = (oauthState.mode === 'login' || oauthState.mode === 'auth') ? 'auth' : 'app'
 		if (!providers.isOauthProviderAllowed(provider, callbackRole)) {
 			throw httpError(403, `Access denied: OAuth provider "${provider.id}" is disabled for ${callbackRole}.`, { logDetail: `GET /oauth/callback rejected: provider=${provider.id} disabled for ${callbackRole}` })
 		}
-		const callbackUrl = `${base}/oauth/callback`
 		let exchanged
 		try {
 			exchanged = await provider.exchangeCode({ code, callbackUrl, query })

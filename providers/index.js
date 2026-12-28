@@ -1,4 +1,5 @@
 import { validateBaseUrl, hasUrlScheme, resolveTargetUrl, hasPathTraversal } from '../net.js'
+import { refreshMcpOAuthToken, revokeMcpOAuthToken } from '../upstream-mcp.js'
 import { parsePositiveNumber, parseUserAgent, httpError } from '../util.js'
 import { dedupeImpliedScopes } from '../public/oauth-scopes.js'
 import googleConfig from './google.js'
@@ -28,9 +29,10 @@ function isValidProviderId (name) {
 }
 
 function parseProviderTool (toolName) {
-	if (typeof toolName !== 'string' || !toolName.toLowerCase().endsWith('_http')) return null
-	const slug = toolName.slice(0, -5).toLowerCase()
-	return isValidProviderId(slug) ? slug : null
+	if (typeof toolName !== 'string') return null
+	const match = toolName.toLowerCase().match(/^([a-z0-9_-]+)_(http|mcp)$/)
+	if (!match || !isValidProviderId(match[1])) return null
+	return { provider: match[1], protocol: match[2] }
 }
 
 function getServiceScopeEntries (svc) {
@@ -491,29 +493,50 @@ function createProviders ({ db, config = {} } = {}) {
 						account,
 						...(resolvedBaseUrl && { baseUrl: resolvedBaseUrl })
 					}
-				},
-				async revokeToken (appToken) {
-					if (appToken?.type !== 'oauth' || !oauth.revoke) return
-					const token = appToken.credentials?.refreshToken || appToken.credentials?.accessToken
-					if (!token) return
-					try {
-						const creds = getOauthCreds(id)
-						await oauth.revoke({
-							token,
-							clientId: creds?.clientId,
-							clientSecret: creds?.clientSecret,
-							fetch: (url, init) => fetchOauth(url, init, label, 'revoking token')
-						})
-					} catch (err) {
-						console.warn(`Failed to revoke token with ${label} upstream:`, err.message)
-					}
 				}
 			}),
+			async revokeToken (appToken) {
+				if (appToken?.protocol === 'mcp' && appToken?.type === 'oauth') {
+					const creds = appToken.credentials || {}
+					const token = creds.refreshToken || creds.accessToken
+					if (!creds.revocationEndpoint || !token) return
+					try {
+						await revokeMcpOAuthToken({
+							revocationEndpoint: creds.revocationEndpoint,
+							token,
+							clientId: creds.clientId,
+							clientSecret: creds.clientSecret,
+							timeoutMs: parsePositiveNumber(config.oauthTimeoutMs, 'OAUTH_TIMEOUT_MS', DEFAULT_OAUTH_TIMEOUT_MS),
+							maxFileSizeMb: parsePositiveNumber(config.maxFileSizeMb, 'MAX_FILE_SIZE_MB', 10),
+							userAgent: config.userAgent
+						})
+					} catch (err) {
+						console.warn(`Failed to revoke MCP token with ${label} upstream:`, err.message)
+					}
+					return
+				}
+				if (!oauth || appToken?.type !== 'oauth' || !oauth.revoke) return
+				const token = appToken.credentials?.refreshToken || appToken.credentials?.accessToken
+				if (!token) return
+				try {
+					const creds = getOauthCreds(id)
+					await oauth.revoke({
+						token,
+						clientId: creds?.clientId,
+						clientSecret: creds?.clientSecret,
+						fetch: (url, init) => fetchOauth(url, init, label, 'revoking token')
+					})
+				} catch (err) {
+					console.warn(`Failed to revoke token with ${label} upstream:`, err.message)
+				}
+			},
 			async resolveCredentials (appToken) {
 				if (!appToken) return null
 				const creds = appToken.credentials || {}
 				if (appToken.type === 'static') {
-					if (!creds.headers && !creds.query) return null
+					if (!creds.headers && !creds.query) {
+						return appToken.protocol === 'mcp' ? { headers: {}, query: {} } : null
+					}
 					return {
 						...(creds.headers && { headers: creds.headers }),
 						...(creds.query && { query: creds.query })
@@ -521,7 +544,44 @@ function createProviders ({ db, config = {} } = {}) {
 				}
 				const isExpiring = Boolean(appToken.expiresAt && Date.now() > appToken.expiresAt - 60000)
 				const needsRefresh = !creds.accessToken || isExpiring
-				if (oauth && creds.refreshToken && needsRefresh) {
+				if (appToken.protocol === 'mcp' && appToken.type === 'oauth' && creds.refreshToken && creds.tokenEndpoint && creds.clientId && needsRefresh) {
+					if (inflightRefreshes.has(appToken.id)) {
+						return inflightRefreshes.get(appToken.id)
+					}
+					const refreshPromise = (async () => {
+						const data = await refreshMcpOAuthToken({
+							tokenEndpoint: creds.tokenEndpoint,
+							refreshToken: creds.refreshToken,
+							clientId: creds.clientId,
+							clientSecret: creds.clientSecret,
+							resource: creds.resource || null,
+							timeoutMs: parsePositiveNumber(config.oauthTimeoutMs, 'OAUTH_TIMEOUT_MS', DEFAULT_OAUTH_TIMEOUT_MS),
+							maxFileSizeMb: parsePositiveNumber(config.maxFileSizeMb, 'MAX_FILE_SIZE_MB', 10),
+							userAgent: config.userAgent
+						})
+						const expiresAt = data.expires_in ? Date.now() + (data.expires_in * 1000) : null
+						const updatedCreds = {
+							...creds,
+							accessToken: data.access_token,
+							refreshToken: data.refresh_token || creds.refreshToken
+						}
+						db.apps.update(appToken.id, {
+							credentials: updatedCreds,
+							expiresAt,
+							scopes: data.scope || appToken.scopes
+						})
+						return {
+							headers: { authorization: `Bearer ${data.access_token}` }
+						}
+					})()
+					inflightRefreshes.set(appToken.id, refreshPromise)
+					try {
+						return await refreshPromise
+					} finally {
+						inflightRefreshes.delete(appToken.id)
+					}
+				}
+				if (oauth && appToken.protocol !== 'mcp' && creds.refreshToken && needsRefresh) {
 					if (inflightRefreshes.has(appToken.id)) {
 						return inflightRefreshes.get(appToken.id)
 					}
