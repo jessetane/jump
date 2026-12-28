@@ -4,6 +4,7 @@ import path from 'node:path'
 import { APP_NAME, tightenFileMode } from './util.js'
 
 export {
+	createKeyring,
 	generateKey,
 	parseKey,
 	parseKeyList,
@@ -21,8 +22,6 @@ const IV_BYTES = 12
 const TAG_BYTES = 16
 const KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/
 const HKDF_INFO_PREFIX = 'tokens:v1:'
-
-let activeKeys = null
 
 function generateKey () {
 	return randomBytes(KEY_BYTES).toString('base64url')
@@ -88,42 +87,55 @@ function loadKeyPair (keyPath, oldKeyPath, { autoCreate = false, tighten = false
 	return keys
 }
 
-function loadKeys ({ dbPath = process.env.DB_PATH || './data.db', encrypted = false } = {}) {
-	const credDir = process.env.CREDENTIALS_DIRECTORY?.trim()
+function loadKeys ({ dbPath = './data.db', encrypted = false, encryptionKey = null, credentialsDirectory = null } = {}) {
+	const credDir = typeof credentialsDirectory === 'string' ? credentialsDirectory.trim() : ''
 	if (credDir) {
 		const keyPath = path.join(credDir, `${APP_NAME}.key`)
-		activeKeys = loadKeyPair(keyPath, path.join(credDir, `${APP_NAME}.key.old`), {
+		return loadKeyPair(keyPath, path.join(credDir, `${APP_NAME}.key.old`), {
 			missingMessage: `Missing systemd credential: ${keyPath}`
 		})
-		return activeKeys
 	}
-	const envKey = process.env.ENCRYPTION_KEY?.trim()
+	const envKey = typeof encryptionKey === 'string' ? encryptionKey.trim() : ''
 	if (envKey) {
-		activeKeys = parseKeyList(envKey, 'ENCRYPTION_KEY')
-		return activeKeys
+		return parseKeyList(envKey, 'ENCRYPTION_KEY')
 	}
 	if (!dbPath || dbPath === ':memory:') {
 		if (encrypted) {
 			throw new Error('Missing encryption key for encrypted in-memory database')
 		}
-		activeKeys = [parseKey(generateKey())]
-		return activeKeys
+		return [parseKey(generateKey())]
 	}
 	const keyPath = `${dbPath}.key`
 	const oldKeyPath = `${dbPath}.key.old`
-	activeKeys = loadKeyPair(keyPath, oldKeyPath, {
+	return loadKeyPair(keyPath, oldKeyPath, {
 		autoCreate: !encrypted || fs.existsSync(oldKeyPath),
 		tighten: true,
 		missingMessage: `Missing encryption key file "${keyPath}" for encrypted database`
 	})
-	return activeKeys
 }
 
-function getKeys () {
-	if (!activeKeys) {
-		throw new Error('Encryption key is not initialized')
+function createKeyring (config = {}) {
+	let activeKeys = null
+	function getKeys () {
+		if (!activeKeys) {
+			throw new Error('Encryption key is not initialized')
+		}
+		return activeKeys
 	}
-	return activeKeys
+	return {
+		loadKeys ({ dbPath = config.dbPath || './data.db', encrypted = false } = {}) {
+			activeKeys = loadKeys({
+				dbPath,
+				encrypted,
+				encryptionKey: config.encryptionKey,
+				credentialsDirectory: config.credentialsDirectory
+			})
+			return activeKeys
+		},
+		encryptSecret: (plaintext, context, keys = getKeys()) => encryptSecret(plaintext, context, keys),
+		openSecret: (value, context, keys = getKeys()) => openSecret(value, context, keys),
+		decryptSecret: (value, context, keys = getKeys()) => decryptSecret(value, context, keys)
+	}
 }
 
 function hashSecret (secret) {
@@ -139,7 +151,14 @@ function deriveSubkey (masterKey, salt, context) {
 	return Buffer.from(hkdfSync('sha256', masterKey, salt, `${HKDF_INFO_PREFIX}${context}`, KEY_BYTES))
 }
 
-function encryptSecret (plaintext, context, keys = getKeys()) {
+function assertKeysArg (keys) {
+	if (!Array.isArray(keys) || keys.length === 0) {
+		throw new Error('Encryption key is not initialized')
+	}
+}
+
+function encryptSecret (plaintext, context, keys) {
+	assertKeysArg(keys)
 	if (typeof plaintext !== 'string' || !plaintext) {
 		throw new Error('encryptSecret requires a non-empty string plaintext')
 	}
@@ -154,7 +173,8 @@ function encryptSecret (plaintext, context, keys = getKeys()) {
 	return `${salt.toString('base64url')}:${iv.toString('base64url')}:${tag.toString('base64url')}:${ct.toString('base64url')}`
 }
 
-function openSecret (value, context, keys = getKeys()) {
+function openSecret (value, context, keys) {
+	assertKeysArg(keys)
 	if (typeof value !== 'string' || !value) {
 		throw new Error('Malformed encrypted credential envelope')
 	}
@@ -187,6 +207,6 @@ function openSecret (value, context, keys = getKeys()) {
 	throw lastErr
 }
 
-function decryptSecret (value, context, keys = getKeys()) {
+function decryptSecret (value, context, keys) {
 	return openSecret(value, context, keys).plaintext
 }

@@ -1103,7 +1103,7 @@ test('upstream trace headers are captured in audit logs across buffered, streami
 		const mig = spawnSync(process.execPath, [
 			'--input-type=module',
 			'-e',
-			"import * as db from './db/index.js'; const u = db.users.create(); const l = db.logs.create({ userId: u.id, provider: 'stripe', method: 'GET', url: 'https://api.stripe.com/v1/charges', allowed: true, status: 200, requestId: 'req_mig_1' }); console.log(JSON.stringify(db.logs.listByUserId(u.id))); if (l.requestId !== 'req_mig_1') process.exit(1);"
+			"import { createDb } from './db/index.js'; const db = createDb({ dbPath: process.env.DB_PATH }); const u = db.users.create(); const l = db.logs.create({ userId: u.id, provider: 'stripe', method: 'GET', url: 'https://api.stripe.com/v1/charges', allowed: true, status: 200, requestId: 'req_mig_1' }); console.log(JSON.stringify(db.logs.listByUserId(u.id))); db.close(); if (l.requestId !== 'req_mig_1') process.exit(1);"
 		], {
 			cwd: rootDir,
 			env: { ...process.env, DB_PATH: migDbPath },

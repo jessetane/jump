@@ -1,15 +1,9 @@
 import RpcEngine from 'rpc-engine'
-import * as api from './api/index.js'
-import * as db from './db/index.js'
-import { getProvider, listOauthProviders, parseProviderTool } from './providers/index.js'
+import { parseProviderTool } from './providers/index.js'
 import { getBaseUrl } from './net.js'
 import { APP_NAME, APP_VERSION, CAPABILITIES, assertKeys, getBody, hasCapability, httpError, isPlainObject, sendJson } from './util.js'
 
-export {
-	executeTool,
-	formatError,
-	handleMcp
-}
+export { createMcp }
 
 function formatProviderServices (provider) {
 	const entries = Object.values(provider.services || {})
@@ -22,26 +16,26 @@ function formatProviderServices (provider) {
 	return `${provider.id}: ${items.join(', ')}`
 }
 
-const CONTROL_ACTIONS = Object.assign(Object.create(null), {
-	whoami: { cap: null, shellOnly: true, handle: api.shell.whoami, props: [] },
-	list_sessions: { cap: null, handle: api.auth.listSessions, shellHandle: api.shell.listSessions, props: [] },
-	get_session: { cap: null, handle: api.auth.getSession, shellHandle: api.shell.getSession, props: ['sessionId'] },
-	create_session: { cap: null, handle: api.auth.createSession, props: ['name', 'linkAppIds', 'policy', 'ttl', 'capabilities'] },
-	update_session: { cap: null, handle: api.auth.updateSession, shellHandle: api.shell.updateSession, props: ['sessionId', 'name', 'capabilities', 'rotateToken'] },
-	revoke_session: { cap: null, handle: api.auth.revokeSession, props: ['sessionId', 'allOthers'] },
-	list_logs: { cap: null, handle: api.proxy.listLogs, shellHandle: api.shell.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
-	get_app: { cap: null, handle: api.apps.get, shellHandle: api.shell.getApp, props: ['appId'] },
-	list_apps: { cap: 'audit', handle: api.apps.list, shellHandle: api.shell.listApps, props: [] },
-	connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'docs', 'link', 'returnUrl'] },
-	disconnect_app: { cap: 'admin', handle: api.apps.disconnect, props: ['appId', 'revoke'] },
-	update_app: { cap: 'admin', handle: api.apps.update, props: ['appId', 'name', 'baseUrl', 'credentials', 'policy', 'docs'] },
-	share_app: { cap: 'admin', handle: api.apps.share, shellHandle: api.shell.share, props: ['appId', 'userId', 'policy'], shellProps: ['appId', 'account', 'provider', 'policy'] },
-	unshare_app: { cap: 'admin', handle: api.apps.unshare, shellHandle: api.shell.unshare, props: ['appId', 'userId'], shellProps: ['appId', 'account', 'provider'] },
-	link_app: { cap: 'admin', handle: api.apps.link, props: ['sessionId', 'appId', 'policy'] },
-	unlink_app: { cap: 'admin', handle: api.apps.unlink, props: ['sessionId', 'appId'] },
-	link_login: { cap: 'admin', shellOnly: true, handle: api.shell.linkLogin, props: ['provider', 'merge'] },
-	unlink_login: { cap: 'admin', shellOnly: true, handle: api.shell.unlinkLogin, props: ['loginId', 'provider', 'account'] }
-})
+function buildControlActions (api, mergeActions = null) {
+	const coreActions = Object.assign(Object.create(null), {
+		list_sessions: { cap: null, handle: api.auth.listSessions, props: [] },
+		get_session: { cap: null, handle: api.auth.getSession, props: ['sessionId'] },
+		create_session: { cap: null, handle: api.auth.createSession, props: ['name', 'linkAppIds', 'policy', 'ttl', 'capabilities'] },
+		update_session: { cap: null, handle: api.auth.updateSession, props: ['sessionId', 'name', 'capabilities', 'rotateToken'] },
+		revoke_session: { cap: null, handle: api.auth.revokeSession, props: ['sessionId', 'allOthers'] },
+		list_logs: { cap: null, handle: api.proxy.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
+		get_app: { cap: null, handle: api.apps.get, props: ['appId'] },
+		list_apps: { cap: 'audit', handle: api.apps.list, props: [] },
+		connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'docs', 'link', 'returnUrl'] },
+		disconnect_app: { cap: 'admin', handle: api.apps.disconnect, props: ['appId', 'revoke'] },
+		update_app: { cap: 'admin', handle: api.apps.update, props: ['appId', 'name', 'baseUrl', 'credentials', 'policy', 'docs'] },
+		share_app: { cap: 'admin', handle: api.apps.share, props: ['appId', 'userId', 'policy'] },
+		unshare_app: { cap: 'admin', handle: api.apps.unshare, props: ['appId', 'userId'] },
+		link_app: { cap: 'admin', handle: api.apps.link, props: ['sessionId', 'appId', 'policy'] },
+		unlink_app: { cap: 'admin', handle: api.apps.unlink, props: ['sessionId', 'appId'] }
+	})
+	return mergeActions ? Object.assign(Object.create(null), mergeActions(coreActions)) : coreActions
+}
 
 const POLICY_SCHEMA = {
 	type: ['array', 'null'],
@@ -89,25 +83,28 @@ const POLICY_SCHEMA = {
 	}
 }
 
-function buildControlTool (session, { shell = true } = {}) {
-	const isAdmin = hasCapability(session, 'admin')
-	const canAudit = hasCapability(session, 'audit')
-	const grantableCaps = CAPABILITIES.filter(c => hasCapability(session, c))
-	const propAllowed = { allOthers: isAdmin, capabilities: grantableCaps.length > 0 }
-	const allowedActions = []
-	const propNames = new Set()
-	for (const [name, spec] of Object.entries(CONTROL_ACTIONS)) {
-		if (!shell && spec.shellOnly) continue
-		if (spec.cap && !hasCapability(session, spec.cap)) continue
-		allowedActions.push(name)
-		const props = shell && spec.shellProps ? spec.shellProps : spec.props
-		for (const p of props) {
-			if (propAllowed[p] !== false) propNames.add(p)
+function createMcp ({ db, api, providers, config = {}, ext = null }) {
+	const mcpExt = ext?.createMcp ? ext.createMcp({ api }) : null
+	const defaultControlAction = mcpExt?.defaultControlAction || null
+	const controlActions = buildControlActions(api, mcpExt?.mergeControlActions)
+
+	function buildControlTool (session) {
+		const isAdmin = hasCapability(session, 'admin')
+		const canAudit = hasCapability(session, 'audit')
+		const grantableCaps = CAPABILITIES.filter(c => hasCapability(session, c))
+		const propAllowed = { allOthers: isAdmin, capabilities: grantableCaps.length > 0 }
+		const allowedActions = []
+		const propNames = new Set()
+		for (const [name, spec] of Object.entries(controlActions)) {
+			if (spec.cap && !hasCapability(session, spec.cap)) continue
+			allowedActions.push(name)
+			for (const p of spec.props) {
+				if (propAllowed[p] !== false) propNames.add(p)
+			}
 		}
-	}
-	const providerGuides = isAdmin
-		? listOauthProviders('app').filter(p => p.services).map(formatProviderServices).filter(Boolean)
-		: []
+		const providerGuides = isAdmin
+			? providers.listOauthProviders('app').filter(p => p.services).map(formatProviderServices).filter(Boolean)
+			: []
 	const servicesDesc = 'Optional list of OAuth service permissions to pre-check on connect_app (e.g. ["<service1>", "<service2>:read", "<service2>:write"]). Bare "<service>" selects "read" (or the sole mode for single-mode services); specify "<service>:<mode>" for each desired mode.'
 		+ (providerGuides.length > 0 ? ` Unqualified names support read & write unless noted — ${providerGuides.join('; ')}.` : '')
 	const allProps = {
@@ -121,9 +118,7 @@ function buildControlTool (session, { shell = true } = {}) {
 				? 'Optional list of upstream or shared app IDs to link immediately when action is create_session.'
 				: 'List of linked app IDs from this session to expose to the child session when action is create_session.'
 		},
-		loginId: { type: 'string', description: 'Target login key ID (optional for unlink_login).' },
 		name: { type: 'string', description: isAdmin ? 'Human-readable label for a session or upstream app.' : 'Human-readable label for a session.' },
-		account: { type: 'string', description: 'Login key account or recipient user account identifier (e.g. email, username, or "provider:account").' },
 		baseUrl: { type: 'string', description: 'Optional upstream base URL for custom or static-credential apps in connect_app and update_app (e.g. "https://api.stripe.com").' },
 		credentials: {
 			type: ['string', 'object'],
@@ -135,7 +130,7 @@ function buildControlTool (session, { shell = true } = {}) {
 				query: { type: 'object', description: 'URL query parameters to attach on upstream requests (e.g. { ApiKey: "..." }).' }
 			}
 		},
-		provider: { type: 'string', description: isAdmin ? (shell ? 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_api), sign-in OAuth provider (for share_app, unshare_app, link_login, unlink_login), or log filter (for list_logs).' : 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_api) or log filter (for list_logs).') : 'Upstream provider namespace filter for list_logs (e.g. "google", "stripe").' },
+		provider: { type: 'string', description: isAdmin ? 'Upstream provider namespace / tool slug (e.g. "google", "stripe", "github"; exposes <provider>_api) or log filter (for list_logs).' : 'Upstream provider namespace filter for list_logs (e.g. "google", "stripe").' },
 		type: { type: 'string', enum: ['oauth', 'static'], description: 'Optional auth type for connect_app. Defaults to "oauth" for built-in OAuth providers (when credentials are omitted) and "static" otherwise; set "static" to connect a static key or launch the browser credential form for an OAuth or unspecified provider.' },
 		services: { type: 'array', items: { type: 'string' }, description: servicesDesc },
 		policy: POLICY_SCHEMA,
@@ -149,13 +144,15 @@ function buildControlTool (session, { shell = true } = {}) {
 		},
 		ttl: { type: ['number', 'null'], description: 'Optional session lifetime in seconds for create_session (omit or null for no expiry; use a short lifespan for one-off scripts to skip manual revocation).' },
 		rotateToken: { type: 'boolean', description: 'When action is update_session, set to true to rotate and regenerate the session bearer token.' },
-		merge: { type: 'boolean', description: 'When action is link_login, set to true to merge an existing account into the current user if that login is already registered.' },
 		revoke: { type: 'boolean', description: 'When action is disconnect_app, set to false to remove locally without upstream revocation (defaults to true).' },
 		link: { type: 'boolean', description: 'When action is connect_app for a new app, link the connected app to the calling session (defaults to true; pre-populates the browser checkbox when using a browser flow).' },
 		returnUrl: { type: 'string', description: 'Optional relative path (starting with "/", rejecting "//" and "/\\") to return to after browser or OAuth connect completes.' },
 		allOthers: { type: 'boolean', description: 'When action is revoke_session, set to true to revoke all other sessions.' },
 		allowed: { type: 'boolean', description: 'When action is list_logs, filter logs by whether the request was allowed by policy.' },
 		limit: { type: 'number', description: 'When action is list_logs, maximum number of log entries to return (defaults to 100, max 1000).' }
+	}
+	if (mcpExt?.controlProps) {
+		Object.assign(allProps, mcpExt.controlProps)
 	}
 	const properties = {
 		action: {
@@ -169,9 +166,9 @@ function buildControlTool (session, { shell = true } = {}) {
 	}
 	const nonAdminTail = ' and mint or revoke narrower child sessions (e.g. short-lived tokens for code mode). Child sessions can only restrict (never widen) existing app or parent policies.'
 	const description = isAdmin
-		? `Administer MCP sessions, connected upstream apps, cross-user app shares, routing policies${shell ? ', login keys,' : ''} and usage logs. Note: link_app and share_app upsert in place—re-calling them replaces the existing policy.`
+		? 'Administer MCP sessions, connected upstream apps, cross-user app shares, routing policies and usage logs. Note: link_app and share_app upsert in place—re-calling them replaces the existing policy.'
 		: `${canAudit ? 'Inspect sessions, connected apps, and usage logs,' : 'Inspect this session or linked apps'}${nonAdminTail}`
-	return {
+	const tool = {
 		name: 'control',
 		description,
 		inputSchema: {
@@ -179,10 +176,11 @@ function buildControlTool (session, { shell = true } = {}) {
 			properties
 		}
 	}
+	return mcpExt?.decorateControlTool ? mcpExt.decorateControlTool(tool, session) : tool
 }
 
 function buildProviderTool (providerName, providerLinks = [], { base = '' } = {}) {
-	const provider = getProvider(providerName)
+	const provider = providers.getProvider(providerName)
 	const id = provider.id
 	const linkedApps = api.proxy.formatLinkedApps(providerLinks, provider, { includeBaseUrl: true, includeDocs: true })
 	const appsHint = linkedApps.length > 0 ? ` Linked apps: ${linkedApps.join(', ')}.` : ''
@@ -255,14 +253,14 @@ function formatError (err, toolName = 'tool') {
 	}
 	console.warn(`[mcp] ${toolName} error (${err.status}): ${err.message}`)
 	const providerId = err.upstream ? parseProviderTool(toolName) : null
-	const prefix = providerId ? `${getProvider(providerId).name} API Error (${err.status}): ` : ''
+	const prefix = providerId ? `${providers.getProvider(providerId).name} API Error (${err.status}): ` : ''
 	return {
 		isError: true,
 		content: [{ type: 'text', text: `${prefix}${err.message}` }]
 	}
 }
 
-async function executeTool (name, args = {}, auth, appUrl, { shell = true } = {}) {
+async function executeTool (name, args = {}, auth, appUrl) {
 	try {
 		if (!name || typeof name !== 'string') {
 			throw httpError(400, 'Tool name is required')
@@ -272,16 +270,15 @@ async function executeTool (name, args = {}, auth, appUrl, { shell = true } = {}
 		}
 		if (name === 'control') {
 			const { action: rawAction, ...actionArgs } = args
-			if (!rawAction && !shell) {
+			const action = rawAction || defaultControlAction
+			if (!action) {
 				throw httpError(400, 'action is required')
 			}
-			const action = rawAction || 'whoami'
-			const spec = CONTROL_ACTIONS[action]
-			if (!spec || (!shell && spec.shellOnly)) {
+			const spec = controlActions[action]
+			if (!spec) {
 				throw httpError(400, `Unknown action: ${action}`)
 			}
-			const handler = shell && spec.shellHandle ? spec.shellHandle : spec.handle
-			const result = await handler(auth, actionArgs, appUrl)
+			const result = await spec.handle(auth, actionArgs, appUrl)
 			return { content: formatContent(result) }
 		}
 		const provider = parseProviderTool(name)
@@ -296,9 +293,9 @@ async function executeTool (name, args = {}, auth, appUrl, { shell = true } = {}
 	}
 }
 
-function getAvailableTools (session, base, { shell = true } = {}) {
+function getAvailableTools (session, base) {
 	const links = db.links.listBySessionId(session.id)
-	const list = [buildControlTool(session, { shell })]
+	const list = [buildControlTool(session)]
 	const grouped = new Map()
 	for (const link of links) {
 		const p = link.app?.provider
@@ -327,7 +324,7 @@ function buildServerInstructions (session, base) {
 	return lines.join(' ')
 }
 
-function createRpcMethods (session, base, { shell = true } = {}) {
+function createRpcMethods (session, base) {
 	return Object.assign(Object.create(null), {
 		initialize: params => {
 			const requested = params?.protocolVersion
@@ -351,28 +348,28 @@ function createRpcMethods (session, base, { shell = true } = {}) {
 		},
 		'tools/list': () => {
 			console.log('[mcp] tools/list')
-			return { tools: getAvailableTools(session, base, { shell }) }
+			return { tools: getAvailableTools(session, base) }
 		},
 		'tools/call': params => {
 			const name = params?.name
 			const args = params?.arguments
 			const preview = isPlainObject(args) ? args : {}
 			const detail = name === 'control'
-				? ` action=${preview.action || (shell ? 'whoami' : '(missing)')}`
+				? ` action=${preview.action || defaultControlAction || '(missing)'}`
 				: preview.method ? ` method=${String(preview.method).toUpperCase()}` : ''
 			console.log(`[mcp] tools/call: name=${name || '(missing)'}${detail}`)
-			return executeTool(name, args, session, base, { shell })
+			return executeTool(name, args, session, base)
 		}
 	})
 }
 
-async function handleMcp (req, res, token, pathname = '/', { shell = true } = {}) {
-	const base = getBaseUrl(req)
+async function handleMcp (req, res, token, pathname = '/') {
+	const base = getBaseUrl(req, config.appUrl)
 	const session = db.sessions.resolve(token)
 	if (!session) {
 		const resourceSuffix = pathname.startsWith('/mcp/') ? pathname : ''
-		const wwwAuth = shell
-			? `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource${resourceSuffix}", authorization_uri="${base}/oauth/authorize"`
+		const wwwAuth = mcpExt?.wwwAuthenticate
+			? mcpExt.wwwAuthenticate(base, resourceSuffix)
 			: 'Bearer'
 		sendJson(res, {
 			jsonrpc: '2.0',
@@ -417,7 +414,7 @@ async function handleMcp (req, res, token, pathname = '/', { shell = true } = {}
 	}
 	const rpc = new RpcEngine({
 		envelope: { jsonrpc: '2.0' },
-		methods: createRpcMethods(session, base, { shell })
+		methods: createRpcMethods(session, base)
 	})
 	rpc.addEventListener('error', evt => {
 		if (evt.error && evt.code !== -32601) console.error(evt.error)
@@ -431,5 +428,12 @@ async function handleMcp (req, res, token, pathname = '/', { shell = true } = {}
 		res.statusCode = 202
 		res.setHeader('content-type', 'application/json; charset=utf-8')
 		res.end(JSON.stringify({ status: 'accepted' }))
+	}
+}
+
+	return {
+		executeTool,
+		formatError,
+		handleMcp
 	}
 }

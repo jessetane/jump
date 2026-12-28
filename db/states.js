@@ -1,17 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { sqlite, transaction } from './index.js'
 import { hashSecret } from '../crypto.js'
 
-export {
-	init,
-	createState,
-	getState,
-	consumeState,
-	consumeStateById,
-	createAuthCode,
-	consumeAuthCode,
-	prune
-}
+export { createStates }
 
 const CREATE_STATES_SQL = `
 	CREATE TABLE IF NOT EXISTS states (
@@ -79,147 +69,160 @@ function formatAuthCode (row, code) {
 	}
 }
 
-function insertTokenRow ({ type, userId = null, payload, ttl }) {
-	const id = randomUUID()
-	const raw = randomUUID()
-	const tokenHash = hashSecret(raw)
-	const now = new Date().toISOString()
-	const expiresAt = Date.now() + ttl
-	sqlite.prepare(`
-		INSERT INTO states (id, token_hash, type, user_id, payload, expires_at, created)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`).run(id, tokenHash, type, userId, JSON.stringify(payload), expiresAt, now)
-	return raw
-}
+function createStates ({ sqlite, transaction }) {
+	function insertTokenRow ({ type, userId = null, payload, ttl }) {
+		const id = randomUUID()
+		const raw = randomUUID()
+		const tokenHash = hashSecret(raw)
+		const now = new Date().toISOString()
+		const expiresAt = Date.now() + ttl
+		sqlite.prepare(`
+			INSERT INTO states (id, token_hash, type, user_id, payload, expires_at, created)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+		`).run(id, tokenHash, type, userId, JSON.stringify(payload), expiresAt, now)
+		return raw
+	}
 
-function init () {
-	sqlite.exec(CREATE_STATES_SQL)
-}
+	function init () {
+		sqlite.exec(CREATE_STATES_SQL)
+	}
 
-function createState (opts = {}) {
-	const {
-		userId = null,
-		mode = null,
-		clientId = null,
-		clientRedirectUri = null,
-		clientState = null,
-		codeChallenge = null,
-		codeChallengeMethod = null,
-		name = null,
-		capabilities = [],
-		merge = false,
-		newAppIds = null,
-		reauthAppId = null,
-		setupStateId = null,
-		services = null,
-		baseUrl = null,
-		policy = null,
-		docs = null,
-		returnUrl = null,
-		link = null,
-		sessionId = null,
-		provider = null,
-		ip = null,
-		ttl = 15 * 60 * 1000
-	} = opts
-	return insertTokenRow({
-		type: 'state',
-		userId,
-		ttl,
-		payload: {
-			mode,
-			clientId,
-			clientRedirectUri,
-			clientState,
-			codeChallenge,
-			codeChallengeMethod,
-			name,
-			capabilities: Array.isArray(capabilities) ? capabilities : [],
-			...(merge && { merge: true }),
-			...(Array.isArray(newAppIds) && { newAppIds }),
-			reauthAppId,
-			...(setupStateId && { setupStateId }),
-			...(Array.isArray(services) && { services }),
-			...(baseUrl && { baseUrl }),
-			...(policy !== null && { policy }),
-			...(docs !== null && { docs }),
-			...(returnUrl && { returnUrl }),
-			...(typeof link === 'boolean' && { link }),
-			sessionId,
-			provider: provider || null,
-			ip
-		}
-	})
-}
+	function createState (opts = {}) {
+		const {
+			userId = null,
+			mode = null,
+			clientId = null,
+			clientRedirectUri = null,
+			clientState = null,
+			codeChallenge = null,
+			codeChallengeMethod = null,
+			name = null,
+			capabilities = [],
+			merge = false,
+			newAppIds = null,
+			reauthAppId = null,
+			setupStateId = null,
+			services = null,
+			baseUrl = null,
+			policy = null,
+			docs = null,
+			returnUrl = null,
+			link = null,
+			sessionId = null,
+			provider = null,
+			ip = null,
+			ttl = 15 * 60 * 1000
+		} = opts
+		return insertTokenRow({
+			type: 'state',
+			userId,
+			ttl,
+			payload: {
+				mode,
+				clientId,
+				clientRedirectUri,
+				clientState,
+				codeChallenge,
+				codeChallengeMethod,
+				name,
+				capabilities: Array.isArray(capabilities) ? capabilities : [],
+				...(merge && { merge: true }),
+				...(Array.isArray(newAppIds) && { newAppIds }),
+				reauthAppId,
+				...(setupStateId && { setupStateId }),
+				...(Array.isArray(services) && { services }),
+				...(baseUrl && { baseUrl }),
+				...(policy !== null && { policy }),
+				...(docs !== null && { docs }),
+				...(returnUrl && { returnUrl }),
+				...(typeof link === 'boolean' && { link }),
+				sessionId,
+				provider: provider || null,
+				ip
+			}
+		})
+	}
 
-function getState (state) {
-	const tokenHash = hashSecret(state)
-	if (!tokenHash) return null
-	const row = sqlite.prepare("SELECT * FROM states WHERE token_hash = ? AND type = 'state' AND expires_at > ?").get(tokenHash, Date.now())
-	return formatState(row, state)
-}
-
-function consumeState (state, validate = null) {
-	const tokenHash = hashSecret(state)
-	if (!tokenHash) return null
-	if (!validate) {
-		const row = sqlite.prepare("DELETE FROM states WHERE token_hash = ? AND type = 'state' AND expires_at > ? RETURNING *").get(tokenHash, Date.now())
+	function getState (state) {
+		const tokenHash = hashSecret(state)
+		if (!tokenHash) return null
+		const row = sqlite.prepare("SELECT * FROM states WHERE token_hash = ? AND type = 'state' AND expires_at > ?").get(tokenHash, Date.now())
 		return formatState(row, state)
 	}
-	return transaction(() => {
-		const found = getState(state)
-		if (!found) return null
-		const result = validate(found)
-		if (!result) return null
-		sqlite.prepare("DELETE FROM states WHERE token_hash = ? AND type = 'state'").run(tokenHash)
-		return result === true ? found : result
-	})
-}
 
-function consumeStateById (id) {
-	if (!id) return null
-	const row = sqlite.prepare("DELETE FROM states WHERE id = ? AND type = 'state' AND expires_at > ? RETURNING *").get(id, Date.now())
-	return formatState(row)
-}
-
-function createAuthCode (opts = {}) {
-	const {
-		userId,
-		name = null,
-		capabilities = [],
-		ip = null,
-		ua = null,
-		appIds = [],
-		clientId = null,
-		clientRedirectUri = null,
-		codeChallenge = null,
-		codeChallengeMethod = null
-	} = opts
-	return insertTokenRow({
-		type: 'code',
-		userId,
-		ttl: 10 * 60 * 1000,
-		payload: {
-			name,
-			capabilities: Array.isArray(capabilities) ? capabilities : [],
-			ip,
-			ua,
-			appIds,
-			clientId,
-			clientRedirectUri,
-			codeChallenge,
-			codeChallengeMethod
+	function consumeState (state, validate = null) {
+		const tokenHash = hashSecret(state)
+		if (!tokenHash) return null
+		if (!validate) {
+			const row = sqlite.prepare("DELETE FROM states WHERE token_hash = ? AND type = 'state' AND expires_at > ? RETURNING *").get(tokenHash, Date.now())
+			return formatState(row, state)
 		}
-	})
-}
+		return transaction(() => {
+			const found = getState(state)
+			if (!found) return null
+			const result = validate(found)
+			if (!result) return null
+			sqlite.prepare("DELETE FROM states WHERE token_hash = ? AND type = 'state'").run(tokenHash)
+			return result === true ? found : result
+		})
+	}
 
-function consumeAuthCode (code) {
-	const tokenHash = hashSecret(code)
-	if (!tokenHash) return null
-	const row = sqlite.prepare("DELETE FROM states WHERE token_hash = ? AND type = 'code' AND expires_at > ? RETURNING *").get(tokenHash, Date.now())
-	return formatAuthCode(row, code)
-}
+	function consumeStateById (id) {
+		if (!id) return null
+		const row = sqlite.prepare("DELETE FROM states WHERE id = ? AND type = 'state' AND expires_at > ? RETURNING *").get(id, Date.now())
+		return formatState(row)
+	}
 
-function prune () {
-	sqlite.prepare('DELETE FROM states WHERE expires_at <= ?').run(Date.now())
+	function createAuthCode (opts = {}) {
+		const {
+			userId,
+			name = null,
+			capabilities = [],
+			ip = null,
+			ua = null,
+			appIds = [],
+			clientId = null,
+			clientRedirectUri = null,
+			codeChallenge = null,
+			codeChallengeMethod = null
+		} = opts
+		return insertTokenRow({
+			type: 'code',
+			userId,
+			ttl: 10 * 60 * 1000,
+			payload: {
+				name,
+				capabilities: Array.isArray(capabilities) ? capabilities : [],
+				ip,
+				ua,
+				appIds,
+				clientId,
+				clientRedirectUri,
+				codeChallenge,
+				codeChallengeMethod
+			}
+		})
+	}
+
+	function consumeAuthCode (code) {
+		const tokenHash = hashSecret(code)
+		if (!tokenHash) return null
+		const row = sqlite.prepare("DELETE FROM states WHERE token_hash = ? AND type = 'code' AND expires_at > ? RETURNING *").get(tokenHash, Date.now())
+		return formatAuthCode(row, code)
+	}
+
+	function prune () {
+		sqlite.prepare('DELETE FROM states WHERE expires_at <= ?').run(Date.now())
+	}
+
+	return {
+		init,
+		createState,
+		getState,
+		consumeState,
+		consumeStateById,
+		createAuthCode,
+		consumeAuthCode,
+		prune
+	}
 }

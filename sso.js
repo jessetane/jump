@@ -17,7 +17,7 @@ function getEmailDomain (account) {
 	return clean.slice(at + 1)
 }
 
-function parseSsoDomains (raw = process.env.SSO_DOMAINS) {
+function parseSsoDomains (raw) {
 	const domains = new Map()
 	if (!raw || typeof raw !== 'string') return domains
 	for (const item of raw.split(',')) {
@@ -41,22 +41,22 @@ function parseSsoDomains (raw = process.env.SSO_DOMAINS) {
 	return domains
 }
 
-function getSsoDomain (account, domains = parseSsoDomains()) {
+function getSsoDomain (account, domains = new Map()) {
 	const domain = getEmailDomain(account)
 	return domain ? (domains.get(domain) || null) : null
 }
 
-function assertSsoLogin (provider, account) {
+function assertSsoLogin (provider, account, rawDomains) {
 	const cleanProvider = String(provider || '').trim().toLowerCase()
-	const pin = getSsoDomain(account)
+	const pin = getSsoDomain(account, parseSsoDomains(rawDomains))
 	if (pin && pin.provider !== cleanProvider) {
 		throw httpError(403, `Access denied: SSO domain "${pin.domain}" requires signing in with "${pin.provider}"`)
 	}
 }
 
-function ssoLinkError (existingLogins = [], provider, account = null) {
+function ssoLinkError (existingLogins = [], provider, account = null, rawDomains = undefined) {
 	const cleanProvider = String(provider || '').trim().toLowerCase()
-	const domains = parseSsoDomains()
+	const domains = parseSsoDomains(rawDomains)
 	for (const login of existingLogins) {
 		const existingPin = getSsoDomain(login.account, domains)
 		if (existingPin && existingPin.provider !== cleanProvider) {
@@ -75,17 +75,17 @@ function ssoLinkError (existingLogins = [], provider, account = null) {
 	return null
 }
 
-function canSsoLink (existingLogins = [], provider, account = null) {
-	return ssoLinkError(existingLogins, provider, account) === null
+function canSsoLink (existingLogins = [], provider, account = null, rawDomains = undefined) {
+	return ssoLinkError(existingLogins, provider, account, rawDomains) === null
 }
 
-function assertSsoLink (existingLogins = [], provider, account = null) {
-	const reason = ssoLinkError(existingLogins, provider, account)
+function assertSsoLink (existingLogins = [], provider, account = null, rawDomains = undefined) {
+	const reason = ssoLinkError(existingLogins, provider, account, rawDomains)
 	if (reason) throw httpError(403, reason)
 }
 
-function resolveShareProvider (selfLogins = [], targetAccount, explicitProvider = null) {
-	const domains = parseSsoDomains()
+function resolveShareProvider (selfLogins = [], targetAccount, explicitProvider = null, rawDomains = undefined) {
+	const domains = parseSsoDomains(rawDomains)
 	const cleanProvider = explicitProvider ? String(explicitProvider).trim().toLowerCase() : null
 	const targetPin = getSsoDomain(targetAccount, domains)
 	if (targetPin && cleanProvider && cleanProvider !== targetPin.provider) {
@@ -105,8 +105,8 @@ function resolveShareProvider (selfLogins = [], targetAccount, explicitProvider 
 	return effectiveProvider
 }
 
-function shouldClaimUnscoped (provider, account, { verifiedEmail = false } = {}) {
+function shouldClaimUnscoped (provider, account, { verifiedEmail = false } = {}, rawDomains = undefined) {
 	const cleanProvider = String(provider || '').trim().toLowerCase()
-	const pin = getSsoDomain(account)
+	const pin = getSsoDomain(account, parseSsoDomains(rawDomains))
 	return pin ? pin.provider === cleanProvider : Boolean(verifiedEmail)
 }

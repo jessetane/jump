@@ -1,15 +1,22 @@
-import * as apps from './apps.js'
-import * as auth from './auth.js'
-import * as oauth from './oauth.js'
-import * as proxy from './proxy.js'
-import * as shell from './shell.js'
-import * as users from './users.js'
+import { createCommon } from './common.js'
+import { createAppsApi } from './apps.js'
+import { createAuthApi } from './auth.js'
+import { createUsersApi } from './users.js'
+import { createProxyApi } from './proxy.js'
 
-export {
-	apps,
-	auth,
-	oauth,
-	proxy,
-	shell,
-	users
+export { createApi }
+
+function createApi ({ db, providers, config = {}, formatShare = null }) {
+	const common = createCommon({ db, providers, config })
+	const auth = createAuthApi({ db, common })
+	const users = createUsersApi({ db, auth })
+	const apps = createAppsApi({ db, common, providers, formatShare })
+	const proxy = createProxyApi({ db, common, providers, config })
+	return {
+		common,
+		apps,
+		auth,
+		users,
+		proxy
+	}
 }

@@ -8,6 +8,13 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import tls from 'node:tls'
+import { createApp } from '../server.js'
+import * as upstream from '../upstream.js'
+import * as policyMod from '../policy.js'
+import * as ssoMod from '../sso.js'
+import * as netMod from '../net.js'
+import * as utilMod from '../util.js'
+import * as cryptoRaw from '../crypto.js'
 
 const testDbPath = path.join(os.tmpdir(), `app-test-${process.pid}-${randomUUID()}.db`)
 process.env.DB_PATH = testDbPath
@@ -19,19 +26,40 @@ process.env.ALLOWED_REDIRECT_DOMAINS = 'chatgpt.com,*.antigravity.google,antigra
 process.env.OAUTH_RATE_LIMIT = '10000'
 process.env.USER_AGENT = 'app-test'
 
-const { server, bootstrapLocalAdmin } = await import('../server.js')
-const db = await import('../db/index.js')
-const providers = await import('../providers/index.js')
-const api = await import('../api/index.js')
+const envConfig = {
+	get dbPath () { return process.env.DB_PATH || './data.db' },
+	get encryptionKey () { return process.env.ENCRYPTION_KEY },
+	get credentialsDirectory () { return process.env.CREDENTIALS_DIRECTORY },
+	get appUrl () { return process.env.APP_URL },
+	get corsOrigin () { return process.env.CORS_ORIGIN },
+	get userAgent () { return process.env.USER_AGENT },
+	get upstreamTimeoutMs () { return process.env.UPSTREAM_TIMEOUT_MS },
+	get oauthTimeoutMs () { return process.env.OAUTH_TIMEOUT_MS },
+	get maxFileSizeMb () { return process.env.MAX_FILE_SIZE_MB },
+	get oauthRateLimit () { return process.env.OAUTH_RATE_LIMIT },
+	get oauthProviders () { return process.env.OAUTH_PROVIDERS },
+	get quickbooksEnv () { return process.env.QUICKBOOKS_ENV },
+	get ssoDomains () { return process.env.SSO_DOMAINS },
+	get allowedRedirectDomains () { return process.env.ALLOWED_REDIRECT_DOMAINS },
+	get rootToken () { return process.env.ROOT_TOKEN },
+	get shell () { return true },
+	oauth: new Proxy(Object.create(null), {
+		get (_, prop) {
+			if (typeof prop !== 'string') return undefined
+			const prefix = prop.toUpperCase()
+			return {
+				clientId: process.env[`${prefix}_CLIENT_ID`],
+				clientSecret: process.env[`${prefix}_CLIENT_SECRET`]
+			}
+		}
+	})
+}
+
+const app = createApp(envConfig)
+const { server, bootstrapLocalAdmin, db, providers, api, mcp: mcpMod } = app
 const proxy = api.proxy
-const upstream = await import('../upstream.js')
-const mcpMod = await import('../mcp.js')
 const oauthMod = api.oauth
-const policyMod = await import('../policy.js')
-const ssoMod = await import('../sso.js')
-const netMod = await import('../net.js')
-const utilMod = await import('../util.js')
-const cryptoMod = await import('../crypto.js')
+const cryptoMod = { ...cryptoRaw, ...db.keyring }
 
 function cleanupDbFiles (dbPath) {
 	for (const suffix of ['', '-wal', '-shm', '.key', '.key.old']) {
@@ -47,14 +75,9 @@ function useServer () {
 	before((t, done) => {
 		server.listen(0, '127.0.0.1', done)
 	})
-	after((t, done) => {
-		server.close(() => {
-			try {
-				db.sqlite.close()
-			} catch {}
-			cleanupDbFiles(testDbPath)
-			done()
-		})
+	after(async () => {
+		await app.close()
+		cleanupDbFiles(testDbPath)
 	})
 	return baseUrl
 }
@@ -82,7 +105,7 @@ function createTestSession (opts = {}) {
 		ua
 	})
 	if (!withApp) return { user, session, app: null }
-	const app = db.apps.create({
+	const createdApp = db.apps.create({
 		userId: user.id,
 		provider: 'google',
 		type: 'oauth',
@@ -96,10 +119,10 @@ function createTestSession (opts = {}) {
 	})
 	db.links.create({
 		sessionId: session.id,
-		appId: app.id,
+		appId: createdApp.id,
 		policy
 	})
-	return { user, session, app }
+	return { user, session, app: createdApp }
 }
 
 const VIRTUAL_UPSTREAM_IP = '93.184.216.34'
@@ -202,18 +225,18 @@ async function withUpstream (optsOrHandler, handlerOrFn, maybeFn) {
 	const handler = hasOpts ? handlerOrFn : optsOrHandler
 	const fn = hasOpts ? maybeFn : handlerOrFn
 	const cert = ensureTestCert()
-	const upstream = https.createServer({ key: cert.key, cert: cert.cert }, handler)
-	await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
-	const port = upstream.address().port
+	const upstreamServer = https.createServer({ key: cert.key, cert: cert.cert }, handler)
+	await new Promise(resolve => upstreamServer.listen(0, '127.0.0.1', resolve))
+	const port = upstreamServer.address().port
 	const url = `https://${host}:${port}`
 	localUpstreamPorts.add(port)
 	acquireNetworkShim()
 	try {
-		return await fn({ url, host, port, server: upstream })
+		return await fn({ url, host, port, server: upstreamServer })
 	} finally {
 		https.globalAgent.destroy()
-		upstream.closeAllConnections?.()
-		await new Promise(resolve => upstream.close(resolve))
+		upstreamServer.closeAllConnections?.()
+		await new Promise(resolve => upstreamServer.close(resolve))
 		localUpstreamPorts.delete(port)
 		releaseNetworkShim()
 	}
@@ -289,6 +312,7 @@ export {
 	withEnv,
 	mcp,
 	req,
+	app,
 	server,
 	bootstrapLocalAdmin,
 	db,

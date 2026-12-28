@@ -1,30 +1,9 @@
-import * as db from '../db/index.js'
-import { getProvider, isOauthProviderAllowed, logOauthRedirect } from '../providers/index.js'
+import { logOauthRedirect } from '../providers/index.js'
 import { parsePolicy, validatePolicy } from '../policy.js'
 import { getBaseUrl } from '../net.js'
 import { hasCapability, httpError, requireNonEmptyString } from '../util.js'
 
-export {
-	resolveOrigin,
-	parseValidPolicy,
-	requireSession,
-	requireCapability,
-	requireTargetSession,
-	requireApp,
-	getOwnedApp,
-	listUserApps,
-	filterValidTargets,
-	linkSessionApps,
-	formatUpstreamMeta,
-	formatLinkApp,
-	requireSetupContext,
-	beginOauthRedirect,
-	exchangeUpstreamCallback
-}
-
-function resolveOrigin (appUrl) {
-	return appUrl ? appUrl.replace(/\/+$/, '') : getBaseUrl()
-}
+export { createCommon }
 
 function parseValidPolicy (policy) {
 	const policyCheck = validatePolicy(policy)
@@ -32,88 +11,6 @@ function parseValidPolicy (policy) {
 		throw httpError(400, policyCheck.error)
 	}
 	return policyCheck.policy
-}
-
-function requireSession (token) {
-	const session = db.sessions.resolve(token)
-	if (!session) {
-		throw httpError(401, 'Authentication required')
-	}
-	return session
-}
-
-function requireCapability (token, cap, message = `Access denied: requires ${cap} capability`) {
-	const session = requireSession(token)
-	if (!hasCapability(session, cap)) {
-		throw httpError(403, message)
-	}
-	return session
-}
-
-function requireTargetSession (userId, sessionId) {
-	sessionId = requireNonEmptyString(sessionId, 'sessionId')
-	const targetSession = db.sessions.getActive(sessionId)
-	if (!targetSession || targetSession.userId !== userId) {
-		throw httpError(404, `Session not found: ${sessionId}`)
-	}
-	return targetSession
-}
-
-function requireApp (userId, appId, { allowShare = true } = {}) {
-	appId = requireNonEmptyString(appId, 'appId')
-	const app = db.apps.get(appId)
-	if (app && app.userId === userId) {
-		return { ...app, appId: app.id, shareId: null }
-	}
-	if (allowShare) {
-		const share = db.shares.get(appId)
-		if (share && share.userId === userId) {
-			return { ...share, shareId: share.id }
-		}
-	}
-	throw httpError(404, `App not found: ${appId}`)
-}
-
-function getOwnedApp (session, appId, { providerId = null, type = null } = {}) {
-	if (!hasCapability(session, 'admin') || !appId) return null
-	const app = db.apps.get(appId)
-	if (!app || app.userId !== session.userId) return null
-	if (providerId && app.provider !== providerId) return null
-	if (type && app.type !== type) return null
-	return app
-}
-
-function listUserApps (userId) {
-	return [
-		...db.apps.listByUserId(userId),
-		...db.shares.listByUserId(userId)
-	]
-}
-
-function filterValidTargets (userId, appIds = []) {
-	const valid = []
-	for (const id of appIds) {
-		const app = db.apps.get(id)
-		if (app && app.userId === userId) {
-			valid.push({ targetId: app.id, appId: app.id, shareId: null })
-			continue
-		}
-		const share = db.shares.get(id)
-		if (share && share.userId === userId) {
-			valid.push({ targetId: share.id, appId: share.appId, shareId: share.id })
-		}
-	}
-	return valid
-}
-
-function linkSessionApps (sessionId, userId, appIds = []) {
-	for (const target of filterValidTargets(userId, appIds)) {
-		db.links.create({
-			sessionId,
-			appId: target.appId,
-			shareId: target.shareId
-		})
-	}
 }
 
 function formatUpstreamMeta (app, opts = {}) {
@@ -172,84 +69,190 @@ function formatLinkApp (link, opts = {}) {
 	}
 }
 
-function resolveSetup (setup, { mode, providerId = null, appType = null, route = null, unauthorizedMessage = 'Access denied: unauthorized update request.' }, validate) {
-	if (!setup || setup.mode !== mode) return null
-	if (providerId && setup.provider && setup.provider !== providerId) return null
-	const session = setup.sessionId ? db.sessions.getActive(setup.sessionId) : null
-	if (!hasCapability(session, 'admin')) return null
-	let existingApp = null
-	if (setup.reauthAppId) {
-		existingApp = getOwnedApp(session, setup.reauthAppId, { providerId: setup.provider || providerId, type: appType })
-		if (!existingApp) {
-			throw httpError(403, unauthorizedMessage, route ? { logDetail: `${route} rejected: ${unauthorizedMessage}` } : undefined)
+function createCommon ({ db, providers, config = {} }) {
+	function resolveOrigin (appUrl) {
+		return appUrl ? appUrl.replace(/\/+$/, '') : getBaseUrl(null, config.appUrl)
+	}
+
+	function requireSession (token) {
+		const session = db.sessions.resolve(token)
+		if (!session) {
+			throw httpError(401, 'Authentication required')
+		}
+		return session
+	}
+
+	function requireCapability (token, cap, message = `Access denied: requires ${cap} capability`) {
+		const session = requireSession(token)
+		if (!hasCapability(session, cap)) {
+			throw httpError(403, message)
+		}
+		return session
+	}
+
+	function requireTargetSession (userId, sessionId) {
+		sessionId = requireNonEmptyString(sessionId, 'sessionId')
+		const targetSession = db.sessions.getActive(sessionId)
+		if (!targetSession || targetSession.userId !== userId) {
+			throw httpError(404, `Session not found: ${sessionId}`)
+		}
+		return targetSession
+	}
+
+	function requireApp (userId, appId, { allowShare = true } = {}) {
+		appId = requireNonEmptyString(appId, 'appId')
+		const app = db.apps.get(appId)
+		if (app && app.userId === userId) {
+			return { ...app, appId: app.id, shareId: null }
+		}
+		if (allowShare) {
+			const share = db.shares.get(appId)
+			if (share && share.userId === userId) {
+				return { ...share, shareId: share.id }
+			}
+		}
+		throw httpError(404, `App not found: ${appId}`)
+	}
+
+	function getOwnedApp (session, appId, { providerId = null, type = null } = {}) {
+		if (!hasCapability(session, 'admin') || !appId) return null
+		const app = db.apps.get(appId)
+		if (!app || app.userId !== session.userId) return null
+		if (providerId && app.provider !== providerId) return null
+		if (type && app.type !== type) return null
+		return app
+	}
+
+	function listUserApps (userId) {
+		return [
+			...db.apps.listByUserId(userId),
+			...db.shares.listByUserId(userId)
+		]
+	}
+
+	function filterValidTargets (userId, appIds = []) {
+		const valid = []
+		for (const id of appIds) {
+			const app = db.apps.get(id)
+			if (app && app.userId === userId) {
+				valid.push({ targetId: app.id, appId: app.id, shareId: null })
+				continue
+			}
+			const share = db.shares.get(id)
+			if (share && share.userId === userId) {
+				valid.push({ targetId: share.id, appId: share.appId, shareId: share.id })
+			}
+		}
+		return valid
+	}
+
+	function linkSessionApps (sessionId, userId, appIds = []) {
+		for (const target of filterValidTargets(userId, appIds)) {
+			db.links.create({
+				sessionId,
+				appId: target.appId,
+				shareId: target.shareId
+			})
 		}
 	}
-	const ctx = { setup, session, existingApp }
-	return validate ? validate(ctx) : ctx
-}
 
-function requireSetupContext (code, opts = {}, validate = null) {
-	const { consume = false, route = null, missingMessage = 'Access denied: invalid or expired setup code.' } = opts
-	const result = code
-		? (consume
-			? db.states.consumeState(code, setup => resolveSetup(setup, opts, validate))
-			: resolveSetup(db.states.getState(code), opts, validate))
-		: null
-	if (!result) {
-		throw httpError(403, missingMessage, route ? { logDetail: `${route} rejected: invalid or expired setup code` } : undefined)
-	}
-	return result
-}
-
-function beginOauthRedirect ({ provider, mode, base, state = {}, auth = {}, log = {} }) {
-	const callbackUrl = `${base}/oauth/callback`
-	const stateToken = db.states.createState({
-		mode,
-		provider: provider.id,
-		...state
-	})
-	const authUrl = provider.buildAuthUrl({
-		state: stateToken,
-		callbackUrl,
-		...auth
-	})
-	logOauthRedirect(provider, mode, authUrl, { callbackUrl, ...log })
-	return authUrl
-}
-
-async function exchangeUpstreamCallback ({ code, error, errorDescription, state: rawState, base, query = null, allowedModes = ['connect', 'auth', 'login'] }) {
-	const oauthState = db.states.consumeState(rawState, s => {
-		const modeAllowed = s.mode === null ? allowedModes.includes('connect') : allowedModes.includes(s.mode)
-		return s.provider && modeAllowed ? s : null
-	})
-	if (!oauthState) {
-		throw httpError(403, 'Invalid or expired OAuth state (CSRF verification failed). Please try connecting again.', { logDetail: 'GET /oauth/callback rejected: invalid or expired OAuth state' })
-	}
-	if (!code) {
-		const errorName = error || 'no code'
-		const detail = errorDescription ? `${errorName} (${String(errorDescription).slice(0, 200)})` : errorName
-		const logDetail = `GET /oauth/callback failed: upstream error=${detail}`
-		if ((oauthState.mode === 'connect' || oauthState.mode === null) && oauthState.returnUrl) {
-			console.warn(`[oauth] ${logDetail}`)
-			const target = new URL(oauthState.returnUrl, 'http://localhost')
-			target.searchParams.set('error', errorName)
-			return { returnUrl: `${target.pathname}${target.search}${target.hash}` }
+	function resolveSetup (setup, { mode, providerId = null, appType = null, route = null, unauthorizedMessage = 'Access denied: unauthorized update request.' }, validate) {
+		if (!setup || setup.mode !== mode) return null
+		if (providerId && setup.provider && setup.provider !== providerId) return null
+		const session = setup.sessionId ? db.sessions.getActive(setup.sessionId) : null
+		if (!hasCapability(session, 'admin')) return null
+		let existingApp = null
+		if (setup.reauthAppId) {
+			existingApp = getOwnedApp(session, setup.reauthAppId, { providerId: setup.provider || providerId, type: appType })
+			if (!existingApp) {
+				throw httpError(403, unauthorizedMessage, route ? { logDetail: `${route} rejected: ${unauthorizedMessage}` } : undefined)
+			}
 		}
-		throw httpError(400, `OAuth Error: ${errorName}`, { logDetail })
+		const ctx = { setup, session, existingApp }
+		return validate ? validate(ctx) : ctx
 	}
-	const provider = getProvider(oauthState.provider)
-	const callbackRole = (oauthState.mode === 'login' || oauthState.mode === 'auth') ? 'auth' : 'app'
-	if (!isOauthProviderAllowed(provider, callbackRole)) {
-		throw httpError(403, `Access denied: OAuth provider "${provider.id}" is disabled for ${callbackRole}.`, { logDetail: `GET /oauth/callback rejected: provider=${provider.id} disabled for ${callbackRole}` })
+
+	function requireSetupContext (code, opts = {}, validate = null) {
+		const { consume = false, route = null, missingMessage = 'Access denied: invalid or expired setup code.' } = opts
+		const result = code
+			? (consume
+				? db.states.consumeState(code, setup => resolveSetup(setup, opts, validate))
+				: resolveSetup(db.states.getState(code), opts, validate))
+			: null
+		if (!result) {
+			throw httpError(403, missingMessage, route ? { logDetail: `${route} rejected: invalid or expired setup code` } : undefined)
+		}
+		return result
 	}
-	const callbackUrl = `${base}/oauth/callback`
-	let exchanged
-	try {
-		exchanged = await provider.exchangeCode({ code, callbackUrl, query })
-	} catch (err) {
-		if (!err.status || err.status === 500) throw err
-		console.error(`${provider.name} token exchange failed:`, err.data || err.message)
-		throw httpError(err.status, err.message)
+
+	function beginOauthRedirect ({ provider, mode, base, state = {}, auth = {}, log = {} }) {
+		const callbackUrl = `${base}/oauth/callback`
+		const stateToken = db.states.createState({
+			mode,
+			provider: provider.id,
+			...state
+		})
+		const authUrl = provider.buildAuthUrl({
+			state: stateToken,
+			callbackUrl,
+			...auth
+		})
+		logOauthRedirect(provider, mode, authUrl, { callbackUrl, ...log })
+		return authUrl
 	}
-	return { provider, oauthState, exchanged }
+
+	async function exchangeUpstreamCallback ({ code, error, errorDescription, state: rawState, base, query = null, allowedModes = ['connect', 'auth', 'login'] }) {
+		const oauthState = db.states.consumeState(rawState, s => {
+			const modeAllowed = s.mode === null ? allowedModes.includes('connect') : allowedModes.includes(s.mode)
+			return s.provider && modeAllowed ? s : null
+		})
+		if (!oauthState) {
+			throw httpError(403, 'Invalid or expired OAuth state (CSRF verification failed). Please try connecting again.', { logDetail: 'GET /oauth/callback rejected: invalid or expired OAuth state' })
+		}
+		if (!code) {
+			const errorName = error || 'no code'
+			const detail = errorDescription ? `${errorName} (${String(errorDescription).slice(0, 200)})` : errorName
+			const logDetail = `GET /oauth/callback failed: upstream error=${detail}`
+			if ((oauthState.mode === 'connect' || oauthState.mode === null) && oauthState.returnUrl) {
+				console.warn(`[oauth] ${logDetail}`)
+				const target = new URL(oauthState.returnUrl, 'http://localhost')
+				target.searchParams.set('error', errorName)
+				return { returnUrl: `${target.pathname}${target.search}${target.hash}` }
+			}
+			throw httpError(400, `OAuth Error: ${errorName}`, { logDetail })
+		}
+		const provider = providers.getProvider(oauthState.provider)
+		const callbackRole = (oauthState.mode === 'login' || oauthState.mode === 'auth') ? 'auth' : 'app'
+		if (!providers.isOauthProviderAllowed(provider, callbackRole)) {
+			throw httpError(403, `Access denied: OAuth provider "${provider.id}" is disabled for ${callbackRole}.`, { logDetail: `GET /oauth/callback rejected: provider=${provider.id} disabled for ${callbackRole}` })
+		}
+		const callbackUrl = `${base}/oauth/callback`
+		let exchanged
+		try {
+			exchanged = await provider.exchangeCode({ code, callbackUrl, query })
+		} catch (err) {
+			if (!err.status || err.status === 500) throw err
+			console.error(`${provider.name} token exchange failed:`, err.data || err.message)
+			throw httpError(err.status, err.message)
+		}
+		return { provider, oauthState, exchanged }
+	}
+
+	return {
+		resolveOrigin,
+		parseValidPolicy,
+		requireSession,
+		requireCapability,
+		requireTargetSession,
+		requireApp,
+		getOwnedApp,
+		listUserApps,
+		filterValidTargets,
+		linkSessionApps,
+		formatUpstreamMeta,
+		formatLinkApp,
+		requireSetupContext,
+		beginOauthRedirect,
+		exchangeUpstreamCallback
+	}
 }
