@@ -13,6 +13,7 @@ export {
 	parseJsonObject,
 	searchParamsToObject,
 	positiveNumberEnv,
+	parseBoolean,
 	getUserAgent,
 	serializeFormBody,
 	escapeHtml,
@@ -215,6 +216,14 @@ function positiveNumberEnv (name, fallback) {
 		throw new Error(`Invalid ${name}: ${raw}`)
 	}
 	return n
+}
+
+function parseBoolean (raw, name, fallback = false) {
+	if (raw === undefined || raw === null || String(raw).trim() === '') return fallback
+	const lower = String(raw).trim().toLowerCase()
+	if (lower === 'true' || lower === '1') return true
+	if (lower === 'false' || lower === '0') return false
+	throw new Error(`Invalid ${name}: ${raw}`)
 }
 
 function getUserAgent () {

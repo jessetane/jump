@@ -1,10 +1,9 @@
 import * as common from './common.js'
 import * as db from '../db/index.js'
 import { RESERVED_PROVIDERS, isValidProviderId, getProvider, isOauthProviderAllowed, listOauthProviders, requireOauthProvider, parseGrantedServices, normalizeServiceSelections } from '../providers/index.js'
-import { resolveShareProvider } from '../sso.js'
 import { parsePolicy } from '../policy.js'
 import { validateBaseUrl } from '../net.js'
-import { HOP_BY_HOP_HEADERS, assertKeys, hasCapability, httpError, isPlainObject, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString } from '../util.js'
+import { HOP_BY_HOP_HEADERS, assertKeys, hasCapability, httpError, isPlainObject, optionalString, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
 	listProviders,
@@ -37,7 +36,7 @@ function formatApp (app, opts = {}) {
 	const item = common.formatUpstreamMeta(app, opts)
 	if (app.type === 'share') {
 		const appPolicy = parsePolicy(app.appPolicy)
-		item.sharedBy = app.sharedBy || null
+		item.sharedBy = app.ownerUserId || null
 		if (appPolicy !== null) item.appPolicy = appPolicy
 		item.policy = parsePolicy(app.policy)
 	} else {
@@ -214,19 +213,6 @@ function saveAppConnection ({ session, existingApp, createData, updateData, shou
 		db.links.create({ sessionId: session.id, appId: created.id })
 	}
 	return created
-}
-
-function requireShareTarget (token, opts = {}, allowedKeys = ['appId', 'account', 'provider']) {
-	const session = common.requireCapability(token, 'admin')
-	assertKeys(opts, allowedKeys)
-	const { appId, account, provider = null } = opts
-	const cleanAppId = requireNonEmptyString(appId, 'appId')
-	const { account: cleanAccount, provider: cleanProvider } = parseAccountSpec(account, provider)
-	if (!cleanAccount) {
-		throw httpError(400, 'Valid recipient account identifier is required')
-	}
-	const targetApp = common.requireApp(session.userId, cleanAppId, { allowShare: false })
-	return { session, targetApp, cleanAccount, cleanProvider }
 }
 
 function normalizeDocs (raw) {
@@ -506,56 +492,46 @@ function update (token, opts = {}) {
 }
 
 function share (token, opts = {}) {
-	const { session, targetApp, cleanAccount, cleanProvider } = requireShareTarget(token, opts, ['appId', 'account', 'provider', 'policy'])
-	const { policy = null } = opts
-	const selfLogins = db.logins.listByUserId(session.userId)
-	const isSelf = selfLogins.some(l => {
-		const acc = (l.account || '').toLowerCase()
-		return cleanProvider ? (l.provider === cleanProvider && acc === cleanAccount) : acc === cleanAccount
-	}) || (!selfLogins.length && !cleanProvider && cleanAccount === (session.account || '').toLowerCase())
-	if (isSelf) {
+	const session = common.requireCapability(token, 'admin')
+	assertKeys(opts, ['appId', 'userId', 'policy'])
+	const cleanAppId = requireNonEmptyString(opts.appId, 'appId')
+	const cleanUserId = requireNonEmptyString(opts.userId, 'userId')
+	const targetApp = common.requireApp(session.userId, cleanAppId, { allowShare: false })
+	if (cleanUserId === session.userId) {
 		throw httpError(400, 'Cannot share an app with yourself')
 	}
-	const sharePolicy = common.parseValidPolicy(policy)
-	const effectiveProvider = resolveShareProvider(selfLogins, cleanAccount, cleanProvider)
-	if (effectiveProvider) {
-		requireOauthProvider(effectiveProvider, 'auth')
+	if (!db.users.get(cleanUserId)) {
+		throw httpError(404, `User not found: ${cleanUserId}`)
 	}
-	const recipient = db.logins.findUserByAccount(cleanAccount, effectiveProvider)
-	if (!recipient && !effectiveProvider && !cleanAccount.includes('@')) {
-		throw httpError(400, `Provider is required when sharing with bare account handle "${cleanAccount}" (e.g. provider: "github" or "github:${cleanAccount}")`)
-	}
-	const userId = recipient ? recipient.id : null
+	const sharePolicy = common.parseValidPolicy(opts.policy ?? null)
 	const createdShare = db.shares.upsert({
-		userId,
-		account: cleanAccount,
-		authProvider: effectiveProvider,
+		userId: cleanUserId,
 		appId: targetApp.id,
 		policy: sharePolicy
 	})
-	const resolvedProvider = createdShare.authProvider || effectiveProvider
 	return {
 		shared: true,
 		shareId: createdShare.id,
 		appId: targetApp.id,
-		userId,
-		account: cleanAccount,
-		...(resolvedProvider ? { provider: resolvedProvider } : {}),
+		userId: cleanUserId,
 		policy: sharePolicy
 	}
 }
 
 function unshare (token, opts = {}) {
-	const { targetApp, cleanAccount, cleanProvider } = requireShareTarget(token, opts)
-	const unshared = db.shares.removeByTarget({
+	const session = common.requireCapability(token, 'admin')
+	assertKeys(opts, ['appId', 'userId'])
+	const cleanAppId = requireNonEmptyString(opts.appId, 'appId')
+	const cleanUserId = requireNonEmptyString(opts.userId, 'userId')
+	const targetApp = common.requireApp(session.userId, cleanAppId, { allowShare: false })
+	const unshared = db.shares.removeByUserId({
 		appId: targetApp.id,
-		account: cleanAccount,
-		provider: cleanProvider
+		userId: cleanUserId
 	})
 	return {
 		unshared,
 		appId: targetApp.id,
-		account: cleanAccount
+		userId: cleanUserId
 	}
 }
 

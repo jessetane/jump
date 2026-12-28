@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sqlite } from './index.js'
 import { hasDocsSql } from './apps.js'
-import { userAccountSql } from './users.js'
 import { serializePolicy } from '../policy.js'
 import { httpError } from '../util.js'
 
@@ -13,7 +12,8 @@ export {
 	claimPending,
 	upsert,
 	remove,
-	removeByTarget
+	removeByTarget,
+	removeByUserId
 }
 
 const CREATE_SHARES_SQL = `
@@ -45,7 +45,7 @@ const SHARE_APP_SELECT = `
 	app.expires_at AS app_expires_at,
 	app.policy AS app_policy,
 	${hasDocsSql('app.docs')} AS app_has_docs,
-	${userAccountSql('app.user_id')} AS shared_by_account
+	app.user_id AS owner_user_id
 `
 
 const SHARE_APP_JOIN = `
@@ -71,7 +71,7 @@ function format (row) {
 		account: row.account,
 		authProvider: row.auth_provider || null,
 		policy: row.policy ?? null,
-		sharedBy: row.shared_by_account || null,
+		ownerUserId: row.owner_user_id || null,
 		created: row.created,
 		updated: row.updated
 	}
@@ -181,18 +181,8 @@ function upsert ({ userId = null, account = null, authProvider = null, appId, po
 	if (userId) {
 		const existing = sqlite.prepare('SELECT id, account, auth_provider FROM shares WHERE user_id = ? AND app_id = ?').get(userId, appId)
 		let resolvedAuthProvider = cleanAuthProvider
-		if (!resolvedAuthProvider) {
-			if (existing?.auth_provider && (!cleanAccount || existing.account === cleanAccount)) {
-				resolvedAuthProvider = existing.auth_provider
-			} else if (cleanAccount) {
-				const matchedLogin = sqlite.prepare(`
-					SELECT provider FROM logins
-					WHERE user_id = ? AND account = ?
-					ORDER BY created ASC, rowid ASC
-					LIMIT 1
-				`).get(userId, cleanAccount)
-				resolvedAuthProvider = matchedLogin?.provider || existing?.auth_provider || null
-			}
+		if (!resolvedAuthProvider && existing?.auth_provider && (!cleanAccount || existing.account === cleanAccount)) {
+			resolvedAuthProvider = existing.auth_provider
 		}
 		if (existing) {
 			sqlite.prepare(`
@@ -206,7 +196,7 @@ function upsert ({ userId = null, account = null, authProvider = null, appId, po
 		sqlite.prepare(`
 			INSERT INTO shares (id, app_id, user_id, account, auth_provider, policy, created, updated)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`).run(id, appId, userId, cleanAccount, resolvedAuthProvider, policyStr, now, now)
+		`).run(id, appId, userId, cleanAccount || userId, resolvedAuthProvider, policyStr, now, now)
 		return get(id)
 	}
 	const existingPending = sqlite.prepare(`
@@ -268,4 +258,10 @@ function removeByTarget ({ account = null, provider = null, appId }) {
 	}
 	sqlite.prepare('DELETE FROM shares WHERE id = ?').run(matches[0].id)
 	return true
+}
+
+function removeByUserId ({ appId, userId }) {
+	if (!appId || !userId) return false
+	const res = sqlite.prepare('DELETE FROM shares WHERE app_id = ? AND user_id = ?').run(appId, userId)
+	return res.changes > 0
 }

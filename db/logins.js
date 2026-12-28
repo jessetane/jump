@@ -8,6 +8,7 @@ export {
 	init,
 	listByUserId,
 	getAccountByUserId,
+	getProviderByUserAndAccount,
 	findUserByAccount,
 	upsert,
 	remove,
@@ -69,6 +70,18 @@ function getAccountByUserId (userId) {
 	return row?.account || 'localhost'
 }
 
+function getProviderByUserAndAccount (userId, account) {
+	if (!userId || !account) return null
+	const cleanAccount = String(account).trim().toLowerCase()
+	const row = sqlite.prepare(`
+		SELECT provider FROM logins
+		WHERE user_id = ? AND account = ?
+		ORDER BY created ASC, rowid ASC
+		LIMIT 1
+	`).get(userId, cleanAccount)
+	return row?.provider || null
+}
+
 function findUserByAccount (account, provider = null) {
 	const cleanAccount = account ? String(account).trim().toLowerCase() : null
 	const cleanProvider = provider ? String(provider).trim().toLowerCase() : null
@@ -84,45 +97,6 @@ function findUserByAccount (account, provider = null) {
 	return rows.length === 1 ? users.get(rows[0].user_id) : null
 }
 
-function mergeUsers (userIdA, userIdB) {
-	const uA = users.get(userIdA)
-	const uB = users.get(userIdB)
-	if (!uA || !uB) throw httpError(404, 'User not found')
-	if (uA.id === uB.id) return uA.id
-	const [surviving, absorbed] = uB.created < uA.created ? [uB, uA] : [uA, uB]
-	sqlite.prepare('UPDATE logins SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
-	sqlite.prepare('UPDATE apps SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
-	sqlite.prepare('UPDATE sessions SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
-	sqlite.prepare('UPDATE shares SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
-	sqlite.prepare('UPDATE states SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
-	sqlite.prepare('UPDATE logs SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
-	sqlite.prepare(`
-		DELETE FROM shares
-		WHERE user_id = ?
-			AND EXISTS (SELECT 1 FROM apps WHERE apps.id = shares.app_id AND apps.user_id = ?)
-	`).run(surviving.id, surviving.id)
-	const dupShares = sqlite.prepare(`
-		SELECT id, app_id, policy
-		FROM shares
-		WHERE user_id = ?
-		ORDER BY created ASC, rowid ASC
-	`).all(surviving.id)
-	const seenApps = new Map()
-	for (const s of dupShares) {
-		const kept = seenApps.get(s.app_id)
-		if (kept) {
-			if ((kept.policy ?? null) === (s.policy ?? null)) {
-				sqlite.prepare('UPDATE links SET share_id = ? WHERE share_id = ?').run(kept.id, s.id)
-			}
-			sqlite.prepare('DELETE FROM shares WHERE id = ?').run(s.id)
-		} else {
-			seenApps.set(s.app_id, { id: s.id, policy: s.policy ?? null })
-		}
-	}
-	sqlite.prepare('DELETE FROM users WHERE id = ?').run(absorbed.id)
-	return surviving.id
-}
-
 function upsert ({ id = randomUUID(), userId, provider, account, allowUnscoped = false, merge = false }) {
 	const cleanProvider = String(provider).trim().toLowerCase()
 	const cleanAccount = String(account).trim().toLowerCase()
@@ -133,7 +107,9 @@ function upsert ({ id = randomUUID(), userId, provider, account, allowUnscoped =
 				if (!merge) {
 					throw httpError(409, `Account ${cleanAccount} is already registered to another user. Re-run link_login with merge: true to merge both accounts`)
 				}
-				const survivingId = mergeUsers(userId, existing.user_id)
+				const survivingId = users.merge(userId, existing.user_id, (surviving, absorbed) => {
+					sqlite.prepare('UPDATE logins SET user_id = ? WHERE user_id = ?').run(surviving, absorbed)
+				})
 				shares.claimPending({ userId: survivingId, provider: cleanProvider, account: cleanAccount, allowUnscoped })
 				return get(existing.id)
 			}

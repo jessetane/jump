@@ -137,7 +137,7 @@ async function resolveUpstreamCredentials (session, provider, targetLink, upstre
 			throw err
 		}
 		const hint = targetLink.share
-			? `Ask the app owner (${targetLink.share.sharedBy || 'admin'}) to re-authenticate.`
+			? 'Ask the app owner to re-authenticate.'
 			: hasCapability(session, 'admin')
 				? `Use connect_app with appId "${upstreamApp.id}" to re-authenticate.`
 				: 'Ask an admin to re-authenticate.'

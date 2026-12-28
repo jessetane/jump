@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { tightenFileMode } from '../util.js'
+import { parseBoolean, tightenFileMode } from '../util.js'
 import * as users from './users.js'
 import * as logins from './logins.js'
 import * as apps from './apps.js'
@@ -33,9 +33,9 @@ function transaction (fn, targetDb = sqlite) {
 	}
 }
 
-function init () {
+function init ({ shell = !parseBoolean(process.env.HEADLESS, 'HEADLESS') } = {}) {
 	users.init()
-	logins.init()
+	if (shell) logins.init()
 	apps.init()
 	sessions.init()
 	shares.init()

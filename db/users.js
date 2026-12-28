@@ -1,15 +1,13 @@
-import { sqlite } from './index.js'
 import { randomUUID } from 'node:crypto'
+import { sqlite, transaction } from './index.js'
+import { httpError } from '../util.js'
 
 export {
 	init,
 	create,
 	get,
-	userAccountSql
-}
-
-function userAccountSql (userIdExpr) {
-	return `COALESCE((SELECT l.account FROM logins AS l WHERE l.user_id = ${userIdExpr} ORDER BY l.created ASC, l.rowid ASC LIMIT 1), 'localhost')`
+	remove,
+	merge
 }
 
 const CREATE_USERS_SQL = `
@@ -37,4 +35,51 @@ function create (opts = {}) {
 		VALUES (?, ?, ?)
 	`).run(id, now, now)
 	return get(id)
+}
+
+function remove (id) {
+	if (!id) return false
+	const res = sqlite.prepare('DELETE FROM users WHERE id = ?').run(id)
+	return res.changes > 0
+}
+
+function merge (userIdA, userIdB, onMerge = null) {
+	return transaction(() => {
+		const uA = get(userIdA)
+		const uB = get(userIdB)
+		if (!uA || !uB) throw httpError(404, 'User not found')
+		if (uA.id === uB.id) return uA.id
+		const [surviving, absorbed] = uB.created < uA.created ? [uB, uA] : [uA, uB]
+		sqlite.prepare('UPDATE apps SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
+		sqlite.prepare('UPDATE sessions SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
+		sqlite.prepare('UPDATE shares SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
+		sqlite.prepare('UPDATE states SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
+		sqlite.prepare('UPDATE logs SET user_id = ? WHERE user_id = ?').run(surviving.id, absorbed.id)
+		sqlite.prepare(`
+			DELETE FROM shares
+			WHERE user_id = ?
+				AND EXISTS (SELECT 1 FROM apps WHERE apps.id = shares.app_id AND apps.user_id = ?)
+		`).run(surviving.id, surviving.id)
+		const dupShares = sqlite.prepare(`
+			SELECT id, app_id, policy
+			FROM shares
+			WHERE user_id = ?
+			ORDER BY created ASC, rowid ASC
+		`).all(surviving.id)
+		const seenApps = new Map()
+		for (const s of dupShares) {
+			const kept = seenApps.get(s.app_id)
+			if (kept) {
+				if ((kept.policy ?? null) === (s.policy ?? null)) {
+					sqlite.prepare('UPDATE links SET share_id = ? WHERE share_id = ?').run(kept.id, s.id)
+				}
+				sqlite.prepare('DELETE FROM shares WHERE id = ?').run(s.id)
+			} else {
+				seenApps.set(s.app_id, { id: s.id, policy: s.policy ?? null })
+			}
+		}
+		if (onMerge) onMerge(surviving.id, absorbed.id)
+		sqlite.prepare('DELETE FROM users WHERE id = ?').run(absorbed.id)
+		return surviving.id
+	})
 }

@@ -1,6 +1,5 @@
 import { sqlite } from './index.js'
 import { format as formatApp, hasDocsSql } from './apps.js'
-import { userAccountSql } from './users.js'
 import { serializePolicy } from '../policy.js'
 
 export {
@@ -42,7 +41,7 @@ const LINK_SELECT = `
 		shares.user_id AS share_user_id, shares.account AS share_account,
 		shares.auth_provider AS share_auth_provider, shares.policy AS share_policy,
 		shares.created AS share_created, shares.updated AS share_updated,
-		CASE WHEN shares.id IS NOT NULL THEN ${userAccountSql('apps.user_id')} ELSE NULL END AS shared_by_account
+		CASE WHEN shares.id IS NOT NULL THEN apps.user_id ELSE NULL END AS share_owner_user_id
 	FROM links
 	JOIN apps ON links.app_id = apps.id
 	LEFT JOIN shares ON links.share_id = shares.id
@@ -73,7 +72,7 @@ function formatLink (row) {
 		account: row.share_account,
 		authProvider: row.share_auth_provider || null,
 		policy: row.share_policy ?? null,
-		sharedBy: row.shared_by_account || null,
+		ownerUserId: row.share_owner_user_id || null,
 		created: row.share_created,
 		updated: row.share_updated
 	} : null

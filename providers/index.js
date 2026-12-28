@@ -30,7 +30,7 @@ export {
 
 const DEFAULT_TRACE_HEADERS = ['x-request-id', 'request-id']
 const PROVIDER_ID_PATTERN = /^[a-z0-9_-]+$/
-const RESERVED_PROVIDERS = new Set(['self', 'health', 'whoami', 'logins', 'sessions', 'apps', 'links', 'shares', 'logs', 'providers', '__proto__', 'constructor', 'prototype'])
+const RESERVED_PROVIDERS = new Set(['self', 'health', 'whoami', 'logins', 'users', 'sessions', 'apps', 'links', 'shares', 'logs', 'providers', '__proto__', 'constructor', 'prototype'])
 
 function isValidProviderId (name) {
 	return typeof name === 'string' && PROVIDER_ID_PATTERN.test(name) && !RESERVED_PROVIDERS.has(name)

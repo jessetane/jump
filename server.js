@@ -7,7 +7,7 @@ import { listOauthProviders, parseOauthProviders } from './providers/index.js'
 import * as db from './db/index.js'
 import { parseSsoDomains } from './sso.js'
 import { getBaseUrl, getClientIp, parseAppUrl } from './net.js'
-import { APP_DESCRIPTION, APP_NAME, escapeHtml, getUserAgent, httpError, positiveNumberEnv, searchParamsToObject, sendJson, sendHtml } from './util.js'
+import { APP_DESCRIPTION, APP_NAME, escapeHtml, getUserAgent, httpError, parseBoolean, positiveNumberEnv, searchParamsToObject, sendJson, sendHtml } from './util.js'
 
 export { server, bootstrapLocalAdmin }
 
@@ -74,11 +74,25 @@ function checkOauthRateLimit (req, res) {
 	return false
 }
 
+function parseRootToken (raw = process.env.ROOT_TOKEN) {
+	if (raw === undefined || raw === '') return null
+	const trimmed = String(raw).trim()
+	if (!trimmed || /\s/.test(trimmed)) {
+		throw new Error('Invalid ROOT_TOKEN')
+	}
+	return trimmed
+}
+
+const headless = parseBoolean(process.env.HEADLESS, 'HEADLESS')
+const shell = !headless
+const rootToken = parseRootToken()
+
 function isCorsRoute (pathname, method) {
 	if (pathname === '/') return method === 'POST' || method === 'OPTIONS'
 	if (pathname === '/mcp' || pathname.startsWith('/mcp/')) return true
-	if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/')) return true
-	return CORS_OAUTH_PATHS.has(pathname)
+	if (pathname.startsWith('/api/')) return true
+	if (shell && pathname.startsWith('/.well-known/')) return true
+	return shell && CORS_OAUTH_PATHS.has(pathname)
 }
 
 function resolveToken (req) {
@@ -119,10 +133,10 @@ const server = http.createServer(async (req, res) => {
 		}
 		if (pathname === '/') {
 			if (req.method === 'POST') {
-				await handleMcp(req, res, token, pathname)
+				await handleMcp(req, res, token, pathname, { shell })
 				return
 			}
-			if (req.method === 'GET' || req.method === 'HEAD') {
+			if (shell && (req.method === 'GET' || req.method === 'HEAD')) {
 				const baseUrl = getBaseUrl(req)
 				sendHtml(res, INDEX_HTML
 					.replaceAll('{{APP_NAME}}', () => escapeHtml(APP_NAME))
@@ -130,7 +144,7 @@ const server = http.createServer(async (req, res) => {
 					.replace('{{HEAD_META}}', () => renderHeadMeta({ baseUrl, title: APP_NAME, description: APP_DESCRIPTION })))
 				return
 			}
-			throw httpError(405, 'Method Not Allowed')
+			throw httpError(shell ? 405 : 404, shell ? 'Method Not Allowed' : 'not found')
 		}
 		const staticAsset = STATIC_ASSETS.get(pathname)
 		if (staticAsset && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -139,17 +153,17 @@ const server = http.createServer(async (req, res) => {
 			res.end(req.method === 'HEAD' ? undefined : staticAsset.body)
 			return
 		}
-		if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/')) {
-			await handleHttp(req, res, { pathname, rawPathname, url, query, token })
+		if (pathname.startsWith('/api/') || (shell && pathname.startsWith('/.well-known/'))) {
+			await handleHttp(req, res, { pathname, rawPathname, url, query, token, shell, rootToken })
 			return
 		}
 		if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
-			await handleMcp(req, res, token, pathname)
+			await handleMcp(req, res, token, pathname, { shell })
 			return
 		}
-		if (pathname.startsWith('/oauth/') || pathname.startsWith('/providers/') || pathname === '/apps/connect') {
+		if ((shell && pathname.startsWith('/oauth/')) || pathname === '/oauth/callback' || pathname.startsWith('/providers/') || pathname === '/apps/connect') {
 			if (!checkOauthRateLimit(req, res)) return
-			await handleHttp(req, res, { pathname, rawPathname, url, query, token })
+			await handleHttp(req, res, { pathname, rawPathname, url, query, token, shell, rootToken })
 			return
 		}
 		throw httpError(404, 'not found')
@@ -162,7 +176,7 @@ const server = http.createServer(async (req, res) => {
 		}
 		if (!res.headersSent && !res.writableEnded && !res.destroyed) {
 			const headers = statusCode === 401 && message === 'Authentication required'
-				? { 'www-authenticate': `Bearer authorization_uri="${getBaseUrl(req)}/oauth/authorize"` }
+				? { 'www-authenticate': shell ? `Bearer authorization_uri="${getBaseUrl(req)}/oauth/authorize"` : 'Bearer' }
 				: {}
 			if (!req.readableEnded) {
 				headers.connection = 'close'
@@ -176,7 +190,7 @@ positiveNumberEnv('OAUTH_TIMEOUT_MS', 30000)
 positiveNumberEnv('MAX_FILE_SIZE_MB', 10)
 parseAppUrl(process.env.APP_URL)
 parseOauthRateLimit()
-parseSsoDomains()
+if (shell) parseSsoDomains()
 parseOauthProviders()
 getUserAgent()
 server.headersTimeout = 15000
@@ -185,6 +199,7 @@ server.timeout = Math.max(60000, upstreamTimeoutMs + 15000)
 server.keepAliveTimeout = 125000
 
 function bootstrapLocalAdmin () {
+	if (headless) return null
 	if (listOauthProviders('auth').length > 0) return null
 	if (db.sessions.hasActiveAdmin()) return null
 	const user = db.users.create()

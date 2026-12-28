@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { sqlite } from './index.js'
-import { userAccountSql } from './users.js'
 import { hashSecret } from '../crypto.js'
 
 export {
@@ -47,7 +46,7 @@ const DORMANT_MS = 30 * 24 * 60 * 60 * 1000
 const REFRESH_DEDUP_MS = 60 * 1000
 const recentRefreshes = new Map()
 const SESSION_SELECT = `
-	SELECT sessions.*, ${userAccountSql('sessions.user_id')} AS account
+	SELECT sessions.*
 	FROM sessions
 `
 const LIVE_SESSION_SQL = '(sessions.expires_at IS NULL OR (sessions.expires_at > ? AND sessions.updated >= ?))'
@@ -80,8 +79,7 @@ function format (row) {
 		ip: row.ip || null,
 		ua: row.ua || null,
 		created: row.created,
-		updated: row.updated,
-		account: row.account || null
+		updated: row.updated
 	}
 }
 

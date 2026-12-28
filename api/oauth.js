@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual, randomUUID } from 'node:crypto'
 import * as common from './common.js'
 import * as db from '../db/index.js'
-import { getProvider, isOauthProviderAllowed, listOauthProviders, requireOauthProvider, summarizeScopes } from '../providers/index.js'
+import { getProvider, listOauthProviders, requireOauthProvider, summarizeScopes } from '../providers/index.js'
 import { assertSsoLogin, canSsoLink, assertSsoLink, shouldClaimUnscoped } from '../sso.js'
 import { isLoopbackHost } from '../net.js'
 import { hasCapability, httpError, isPlainObject, parseCapabilities } from '../util.js'
@@ -16,7 +16,6 @@ export {
 	submitAuthorizeConsent,
 	getVerifyContext,
 	submitVerify,
-	exchangeUpstreamCallback,
 	completeUpstreamAuth,
 	completeUpstreamLogin,
 	exchangeToken,
@@ -496,42 +495,6 @@ function submitVerify ({ code, appIds, ip, ua }) {
 		ua,
 		appIds
 	})
-}
-
-async function exchangeUpstreamCallback ({ code, error, errorDescription, state: rawState, base, query = null }) {
-	const oauthState = db.states.consumeState(rawState, s => (
-		s.provider && (s.mode === null || s.mode === 'connect' || s.mode === 'auth' || s.mode === 'login') ? s : null
-	))
-	if (!oauthState) {
-		throw httpError(403, 'Invalid or expired OAuth state (CSRF verification failed). Please try connecting again.', { logDetail: 'GET /oauth/callback rejected: invalid or expired OAuth state' })
-	}
-	if (!code) {
-		const errorName = error || 'no code'
-		const detail = errorDescription ? `${errorName} (${String(errorDescription).slice(0, 200)})` : errorName
-		const logDetail = `GET /oauth/callback failed: upstream error=${detail}`
-		if ((oauthState.mode === 'connect' || oauthState.mode === null) && oauthState.returnUrl) {
-			console.warn(`[oauth] ${logDetail}`)
-			const target = new URL(oauthState.returnUrl, 'http://localhost')
-			target.searchParams.set('error', errorName)
-			return { returnUrl: `${target.pathname}${target.search}${target.hash}` }
-		}
-		throw httpError(400, `OAuth Error: ${errorName}`, { logDetail })
-	}
-	const provider = getProvider(oauthState.provider)
-	const callbackRole = (oauthState.mode === 'login' || oauthState.mode === 'auth') ? 'auth' : 'app'
-	if (!isOauthProviderAllowed(provider, callbackRole)) {
-		throw httpError(403, `Access denied: OAuth provider "${provider.id}" is disabled for ${callbackRole}.`, { logDetail: `GET /oauth/callback rejected: provider=${provider.id} disabled for ${callbackRole}` })
-	}
-	const callbackUrl = `${base}/oauth/callback`
-	let exchanged
-	try {
-		exchanged = await provider.exchangeCode({ code, callbackUrl, query })
-	} catch (err) {
-		if (!err.status || err.status === 500) throw err
-		console.error(`${provider.name} token exchange failed:`, err.data || err.message)
-		throw httpError(err.status, err.message)
-	}
-	return { provider, oauthState, exchanged }
 }
 
 function completeUpstreamAuth ({ provider, oauthState, exchanged, base }) {

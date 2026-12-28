@@ -1,5 +1,5 @@
 import * as db from '../db/index.js'
-import { logOauthRedirect } from '../providers/index.js'
+import { getProvider, isOauthProviderAllowed, logOauthRedirect } from '../providers/index.js'
 import { parsePolicy, validatePolicy } from '../policy.js'
 import { getBaseUrl } from '../net.js'
 import { hasCapability, httpError, requireNonEmptyString } from '../util.js'
@@ -18,7 +18,8 @@ export {
 	formatUpstreamMeta,
 	formatLinkApp,
 	requireSetupContext,
-	beginOauthRedirect
+	beginOauthRedirect,
+	exchangeUpstreamCallback
 }
 
 function resolveOrigin (appUrl) {
@@ -156,7 +157,7 @@ function formatLinkApp (link, opts = {}) {
 				created: link.share.created,
 				updated: link.share.updated
 			}, opts),
-			sharedBy: link.share.sharedBy || null,
+			sharedBy: link.share.ownerUserId || null,
 			...(appPolicy !== null ? { appPolicy } : {}),
 			...(sharePolicy !== null ? { sharePolicy } : {}),
 			...ceilings,
@@ -214,4 +215,41 @@ function beginOauthRedirect ({ provider, mode, base, state = {}, auth = {}, log 
 	})
 	logOauthRedirect(provider, mode, authUrl, { callbackUrl, ...log })
 	return authUrl
+}
+
+async function exchangeUpstreamCallback ({ code, error, errorDescription, state: rawState, base, query = null, allowedModes = ['connect', 'auth', 'login'] }) {
+	const oauthState = db.states.consumeState(rawState, s => {
+		const modeAllowed = s.mode === null ? allowedModes.includes('connect') : allowedModes.includes(s.mode)
+		return s.provider && modeAllowed ? s : null
+	})
+	if (!oauthState) {
+		throw httpError(403, 'Invalid or expired OAuth state (CSRF verification failed). Please try connecting again.', { logDetail: 'GET /oauth/callback rejected: invalid or expired OAuth state' })
+	}
+	if (!code) {
+		const errorName = error || 'no code'
+		const detail = errorDescription ? `${errorName} (${String(errorDescription).slice(0, 200)})` : errorName
+		const logDetail = `GET /oauth/callback failed: upstream error=${detail}`
+		if ((oauthState.mode === 'connect' || oauthState.mode === null) && oauthState.returnUrl) {
+			console.warn(`[oauth] ${logDetail}`)
+			const target = new URL(oauthState.returnUrl, 'http://localhost')
+			target.searchParams.set('error', errorName)
+			return { returnUrl: `${target.pathname}${target.search}${target.hash}` }
+		}
+		throw httpError(400, `OAuth Error: ${errorName}`, { logDetail })
+	}
+	const provider = getProvider(oauthState.provider)
+	const callbackRole = (oauthState.mode === 'login' || oauthState.mode === 'auth') ? 'auth' : 'app'
+	if (!isOauthProviderAllowed(provider, callbackRole)) {
+		throw httpError(403, `Access denied: OAuth provider "${provider.id}" is disabled for ${callbackRole}.`, { logDetail: `GET /oauth/callback rejected: provider=${provider.id} disabled for ${callbackRole}` })
+	}
+	const callbackUrl = `${base}/oauth/callback`
+	let exchanged
+	try {
+		exchanged = await provider.exchangeCode({ code, callbackUrl, query })
+	} catch (err) {
+		if (!err.status || err.status === 500) throw err
+		console.error(`${provider.name} token exchange failed:`, err.data || err.message)
+		throw httpError(err.status, err.message)
+	}
+	return { provider, oauthState, exchanged }
 }

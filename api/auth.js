@@ -1,27 +1,16 @@
 import * as common from './common.js'
 import * as db from '../db/index.js'
-import { listOauthProviders, requireOauthProvider } from '../providers/index.js'
 import { parsePolicy } from '../policy.js'
-import { assertSsoLink } from '../sso.js'
-import { assertKeys, hasCapability, httpError, optionalString, parseAccountSpec, parseCapabilities, requireBoolean, requireNonEmptyString } from '../util.js'
+import { assertKeys, hasCapability, httpError, optionalString, parseCapabilities, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
-	whoami,
+	formatSession,
 	listSessions,
 	getSession,
 	createSession,
+	createSessionForUser,
 	updateSession,
-	revokeSession,
-	linkLogin,
-	unlinkLogin
-}
-
-function formatLogin (login) {
-	return {
-		id: login.id,
-		provider: login.provider,
-		account: login.account
-	}
+	revokeSession
 }
 
 function formatSession (s, currentSessionId) {
@@ -39,28 +28,6 @@ function formatSession (s, currentSessionId) {
 		updated: s.updated,
 		...(currentSessionId !== undefined ? { isCurrent: s.id === currentSessionId } : {}),
 		apps: links.map(l => common.formatLinkApp(l))
-	}
-}
-
-function whoami (token, opts = {}, appUrl) {
-	assertKeys(opts, [])
-	const session = db.sessions.resolve(token)
-	if (!session) {
-		return {
-			authenticated: false,
-			signInUrl: `${common.resolveOrigin(appUrl)}/oauth/authorize`,
-			message: 'Missing or expired Bearer token.'
-		}
-	}
-	const logins = db.logins.listByUserId(session.userId)
-	return {
-		authenticated: true,
-		user: {
-			id: session.userId,
-			account: session.account,
-			logins: logins.map(formatLogin)
-		},
-		session: formatSession(session)
 	}
 }
 
@@ -105,21 +72,22 @@ function parseSessionTtl (ttl) {
 	return expiresAt
 }
 
-function createSession (token, opts = {}) {
-	const session = common.requireSession(token)
+function createSessionForUser (userId, opts = {}, parentSession = null) {
 	assertKeys(opts, ['name', 'capabilities', 'linkAppIds', 'policy', 'ttl'])
 	const { name, capabilities, linkAppIds = [], policy = null, ttl = null } = opts
 	const cleanName = optionalString(name, 'name')
 	const parsedCaps = parseCapabilities(capabilities, [])
-	for (const cap of parsedCaps) {
-		if (!hasCapability(session, cap)) {
-			throw httpError(403, `Access denied: granting "${cap}" requires ${cap} capability`)
+	if (parentSession) {
+		for (const cap of parsedCaps) {
+			if (!hasCapability(parentSession, cap)) {
+				throw httpError(403, `Access denied: granting "${cap}" requires ${cap} capability`)
+			}
 		}
 	}
-	const isAdmin = hasCapability(session, 'admin')
+	const isAdmin = !parentSession || hasCapability(parentSession, 'admin')
 	let expiresAt = parseSessionTtl(ttl)
-	if (!isAdmin && session.expiresAt !== null) {
-		expiresAt = expiresAt === null ? session.expiresAt : Math.min(expiresAt, session.expiresAt)
+	if (!isAdmin && parentSession.expiresAt !== null) {
+		expiresAt = expiresAt === null ? parentSession.expiresAt : Math.min(expiresAt, parentSession.expiresAt)
 	}
 	if (!Array.isArray(linkAppIds)) {
 		throw httpError(400, 'linkAppIds must be an array')
@@ -131,11 +99,11 @@ function createSession (token, opts = {}) {
 	const linksToCreate = []
 	if (isAdmin) {
 		for (const appId of linkAppIds) {
-			const app = common.requireApp(session.userId, appId)
+			const app = common.requireApp(userId, appId)
 			linksToCreate.push({ appId: app.appId, shareId: app.shareId, ceilings: [] })
 		}
 	} else {
-		const callerLinks = db.links.listBySessionId(session.id)
+		const callerLinks = db.links.listBySessionId(parentSession.id)
 		for (const appId of linkAppIds) {
 			const cleanId = requireNonEmptyString(appId, 'appId')
 			const parentLink = callerLinks.find(l => l.targetId === cleanId)
@@ -151,8 +119,8 @@ function createSession (token, opts = {}) {
 		}
 	}
 	const newSession = db.sessions.create({
-		userId: session.userId,
-		parentId: isAdmin ? null : session.id,
+		userId,
+		parentId: isAdmin ? null : parentSession.id,
 		name: cleanName,
 		expiresAt,
 		capabilities: parsedCaps
@@ -178,6 +146,11 @@ function createSession (token, opts = {}) {
 			created: newSession.created
 		}
 	}
+}
+
+function createSession (token, opts = {}) {
+	const session = common.requireSession(token)
+	return createSessionForUser(session.userId, opts, session)
 }
 
 function updateSession (token, opts = {}) {
@@ -251,71 +224,5 @@ function revokeSession (token, opts = {}) {
 		sessionId: session.id,
 		isCurrent: true,
 		message: 'Current session revoked.'
-	}
-}
-
-function linkLogin (token, opts = {}, appUrl) {
-	const session = common.requireCapability(token, 'admin', 'Access denied: login administration requires admin capability')
-	assertKeys(opts, ['provider', 'merge'])
-	const { provider, merge } = opts
-	const cleanProvider = optionalString(provider, 'provider')
-	const shouldMerge = requireBoolean(merge, 'merge', false)
-	const existingLogins = db.logins.listByUserId(session.userId)
-	let resolvedProvider = null
-	if (cleanProvider) {
-		const providerDef = requireOauthProvider(cleanProvider, 'auth')
-		assertSsoLink(existingLogins, providerDef.id)
-		resolvedProvider = providerDef.id
-	} else if (listOauthProviders('auth').length === 0) {
-		throw httpError(400, 'No OAuth sign-in providers are configured')
-	}
-	const setupCode = db.states.createState({
-		mode: 'setup_link',
-		sessionId: session.id,
-		provider: resolvedProvider,
-		merge: shouldMerge,
-		ttl: 10 * 60 * 1000
-	})
-	return {
-		actionRequired: 'oauth_flow',
-		connectUrl: `${common.resolveOrigin(appUrl)}/oauth/authorize?code=${encodeURIComponent(setupCode)}`
-	}
-}
-
-function unlinkLogin (token, opts = {}) {
-	const session = common.requireCapability(token, 'admin', 'Access denied: login administration requires admin capability')
-	assertKeys(opts, ['loginId', 'provider', 'account'])
-	const { loginId = null, provider = null, account = null } = opts
-	const { account: cleanAccount, provider: cleanProvider } = parseAccountSpec(account, provider)
-	if (!loginId && !cleanProvider && !cleanAccount) {
-		throw httpError(400, 'loginId, provider, or account is required to unlink a login key')
-	}
-	const { removed, remaining } = db.transaction(() => {
-		const allLogins = db.logins.listByUserId(session.userId)
-		const matches = allLogins.filter(l =>
-			(!loginId || l.id === loginId) &&
-			(!cleanProvider || l.provider === cleanProvider) &&
-			(!cleanAccount || l.account === cleanAccount)
-		)
-		if (matches.length === 0) {
-			throw httpError(404, 'Login key not found')
-		}
-		if (matches.length > 1) {
-			throw httpError(400, 'Multiple login keys match; specify account')
-		}
-		if (allLogins.length <= 1) {
-			throw httpError(400, 'Cannot unlink your only login key')
-		}
-		const target = matches[0]
-		db.logins.remove(target.id, session.userId)
-		return {
-			removed: target,
-			remaining: allLogins.filter(l => l.id !== target.id)
-		}
-	})
-	return {
-		unlinked: true,
-		login: formatLogin(removed),
-		logins: remaining.map(formatLogin)
 	}
 }

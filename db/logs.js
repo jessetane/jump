@@ -1,5 +1,4 @@
 import { sqlite } from './index.js'
-import { userAccountSql } from './users.js'
 import { randomUUID } from 'node:crypto'
 
 export {
@@ -120,7 +119,7 @@ function listByUserId (userId, opts = {}) {
 	let query = `
 		SELECT logs.*,
 			CASE
-				WHEN logs.user_id = ? THEN ${userAccountSql('logs.user_id')}
+				WHEN logs.user_id = ? THEN NULL
 				ELSE (
 					SELECT rs.account
 					FROM shares AS rs

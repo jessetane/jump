@@ -1,6 +1,9 @@
+import { timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import { renderHeadMeta } from './icon.js'
 import * as api from './api/index.js'
+import { exchangeUpstreamCallback } from './api/common.js'
+import { hashSecret } from './crypto.js'
 import { isValidProviderId, RESERVED_PROVIDERS } from './providers/index.js'
 import { getBaseUrl, getClientIp } from './net.js'
 import { APP_DESCRIPTION, APP_NAME, assertKeys, escapeHtml, getBody, httpError, isJsonMime, parseJsonObject, redirect, requireBoolean, searchParamsToObject, sendHtml, sendJson, sendText } from './util.js'
@@ -54,6 +57,49 @@ async function handleProviderProxy (req, res, provider, targetPath, url, token) 
 	}, token, req, res)
 }
 
+function requireRootToken (token, rootToken) {
+	if (!rootToken) {
+		throw httpError(404, 'not found')
+	}
+	const provided = hashSecret(token)
+	const expected = hashSecret(rootToken)
+	if (!provided || !expected || !timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) {
+		throw httpError(401, 'Authentication required')
+	}
+}
+
+async function handleUsersRest (req, res, { pathname, query, token, rootToken }) {
+	if (pathname === '/api/users') {
+		requireRootToken(token, rootToken)
+		if (req.method !== 'POST') throw httpError(405, 'Method Not Allowed')
+		assertKeys(query, [])
+		sendJson(res, api.users.create(await parseJsonBody(req)), 201)
+		return
+	}
+	const userMatch = pathname.match(/^\/api\/users\/([^/]+)$/)
+	if (userMatch) {
+		requireRootToken(token, rootToken)
+		if (req.method !== 'DELETE') throw httpError(405, 'Method Not Allowed')
+		assertKeys(query, [])
+		assertNoBody(req)
+		sendJson(res, api.users.remove({ userId: decodePathParam(userMatch[1]) }))
+		return
+	}
+	const sessionsMatch = pathname.match(/^\/api\/users\/([^/]+)\/sessions$/)
+	if (sessionsMatch) {
+		requireRootToken(token, rootToken)
+		if (req.method !== 'POST') throw httpError(405, 'Method Not Allowed')
+		assertKeys(query, [])
+		const body = await parseJsonBody(req)
+		if (Object.hasOwn(body, 'userId')) {
+			throw httpError(400, 'userId must be passed in the URL path, not the request body')
+		}
+		sendJson(res, api.users.createSession({ ...body, userId: decodePathParam(sessionsMatch[1]) }), 201)
+		return
+	}
+	throw httpError(404, 'not found')
+}
+
 const restResources = Object.assign(Object.create(null), {
 	health: {
 		GET (req, res, { query }) {
@@ -66,25 +112,27 @@ const restResources = Object.assign(Object.create(null), {
 		}
 	},
 	whoami: {
+		shellOnly: true,
 		GET (req, res, { token, query }) {
-			sendJson(res, api.auth.whoami(token, query, getBaseUrl(req)))
+			sendJson(res, api.shell.whoami(token, query, getBaseUrl(req)))
 		}
 	},
 	logins: {
+		shellOnly: true,
 		POST (req, res, { token, body }) {
-			sendJson(res, api.auth.linkLogin(token, body, getBaseUrl(req)), 201)
+			sendJson(res, api.shell.linkLogin(token, body, getBaseUrl(req)), 201)
 		},
 		item: {
 			idKey: 'loginId',
 			DELETE (req, res, { token, query, id }) {
 				assertKeys(query, [])
-				sendJson(res, api.auth.unlinkLogin(token, { loginId: id }))
+				sendJson(res, api.shell.unlinkLogin(token, { loginId: id }))
 			}
 		}
 	},
 	sessions: {
-		GET (req, res, { token, query }) {
-			sendJson(res, api.auth.listSessions(token, query))
+		GET (req, res, { token, query, shell }) {
+			sendJson(res, (shell ? api.shell : api.auth).listSessions(token, query))
 		},
 		POST (req, res, { token, body }) {
 			sendJson(res, api.auth.createSession(token, body), 201)
@@ -98,12 +146,12 @@ const restResources = Object.assign(Object.create(null), {
 		},
 		item: {
 			idKey: 'sessionId',
-			GET (req, res, { token, query, id }) {
+			GET (req, res, { token, query, id, shell }) {
 				assertKeys(query, [])
-				sendJson(res, api.auth.getSession(token, { sessionId: id }))
+				sendJson(res, (shell ? api.shell : api.auth).getSession(token, { sessionId: id }))
 			},
-			PATCH (req, res, { token, body, id }) {
-				sendJson(res, api.auth.updateSession(token, { ...body, sessionId: id }))
+			PATCH (req, res, { token, body, id, shell }) {
+				sendJson(res, (shell ? api.shell : api.auth).updateSession(token, { ...body, sessionId: id }))
 			},
 			DELETE (req, res, { token, query, id }) {
 				assertKeys(query, [])
@@ -117,17 +165,17 @@ const restResources = Object.assign(Object.create(null), {
 		}
 	},
 	apps: {
-		GET (req, res, { token, query }) {
-			sendJson(res, api.apps.list(token, query))
+		GET (req, res, { token, query, shell }) {
+			sendJson(res, shell ? api.shell.listApps(token, query) : api.apps.list(token, query))
 		},
 		POST (req, res, { token, body }) {
 			sendJson(res, api.apps.connect(token, body, getBaseUrl(req)), 201)
 		},
 		item: {
 			idKey: 'appId',
-			GET (req, res, { token, query, id }) {
+			GET (req, res, { token, query, id, shell }) {
 				assertKeys(query, [])
-				sendJson(res, api.apps.get(token, { appId: id }))
+				sendJson(res, shell ? api.shell.getApp(token, { appId: id }) : api.apps.get(token, { appId: id }))
 			},
 			PATCH (req, res, { token, body, id }) {
 				sendJson(res, api.apps.update(token, { ...body, appId: id }))
@@ -148,22 +196,22 @@ const restResources = Object.assign(Object.create(null), {
 		}
 	},
 	shares: {
-		POST (req, res, { token, body }) {
-			sendJson(res, api.apps.share(token, body), 201)
+		POST (req, res, { token, body, shell }) {
+			sendJson(res, (shell ? api.shell : api.apps).share(token, body), 201)
 		},
-		DELETE (req, res, { token, query }) {
-			assertKeys(query, ['appId', 'account', 'provider'])
-			sendJson(res, api.apps.unshare(token, query))
+		DELETE (req, res, { token, query, shell }) {
+			assertKeys(query, shell ? ['appId', 'account', 'provider'] : ['appId', 'userId'])
+			sendJson(res, (shell ? api.shell : api.apps).unshare(token, query))
 		}
 	},
 	logs: {
-		GET (req, res, { token, query }) {
-			sendJson(res, api.proxy.listLogs(token, query))
+		GET (req, res, { token, query, shell }) {
+			sendJson(res, (shell ? api.shell : api.proxy).listLogs(token, query))
 		}
 	}
 })
 
-async function dispatchRest (req, res, handlerTable, { token, query, id, idKey }) {
+async function dispatchRest (req, res, handlerTable, { token, query, id, idKey, shell }) {
 	const handler = Object.hasOwn(handlerTable, req.method) && typeof handlerTable[req.method] === 'function'
 		? handlerTable[req.method]
 		: null
@@ -176,28 +224,32 @@ async function dispatchRest (req, res, handlerTable, { token, query, id, idKey }
 		if (idKey && Object.hasOwn(body, idKey)) {
 			throw httpError(400, `${idKey} must be passed in the URL path, not the request body`)
 		}
-		await handler(req, res, { token, query, body, id })
+		await handler(req, res, { token, query, body, id, shell })
 		return
 	}
 	assertNoBody(req)
-	await handler(req, res, { token, query, id })
+	await handler(req, res, { token, query, id, shell })
 }
 
-async function handleRest (req, res, { pathname, url, query, token }) {
+async function handleRest (req, res, { pathname, url, query, token, shell, rootToken }) {
+	if (pathname === '/api/users' || pathname.startsWith('/api/users/')) {
+		await handleUsersRest(req, res, { pathname, query, token, rootToken })
+		return
+	}
 	const match = pathname.match(/^\/api\/([^/]+)(?:\/([^/]+))?$/)
 	if (match) {
 		const [, resourceName, encodedId] = match
 		const resource = restResources[resourceName]
-		if (resource) {
+		if (resource && (!resource.shellOnly || shell)) {
 			if (encodedId !== undefined) {
 				if (!resource.item) {
 					throw httpError(404, 'not found')
 				}
 				const id = decodePathParam(encodedId)
-				await dispatchRest(req, res, resource.item, { token, query, id, idKey: resource.item.idKey })
+				await dispatchRest(req, res, resource.item, { token, query, id, idKey: resource.item.idKey, shell })
 				return
 			}
-			await dispatchRest(req, res, resource, { token, query })
+			await dispatchRest(req, res, resource, { token, query, shell })
 			return
 		}
 		if (RESERVED_PROVIDERS.has(resourceName.toLowerCase())) {
@@ -410,25 +462,26 @@ async function handleVerify (req, res, query) {
 	}))
 }
 
-async function handleCallback (req, res, query) {
+async function handleCallback (req, res, query, { shell }) {
 	const base = getBaseUrl(req)
-	const { provider, oauthState, exchanged, returnUrl } = await api.oauth.exchangeUpstreamCallback({
+	const { provider, oauthState, exchanged, returnUrl } = await exchangeUpstreamCallback({
 		code: query.code,
 		error: query.error,
 		errorDescription: query.error_description,
 		state: query.state,
 		base,
-		query
+		query,
+		allowedModes: shell ? ['connect', 'auth', 'login'] : ['connect']
 	})
 	if (returnUrl) {
 		redirect(res, returnUrl)
 		return
 	}
-	if (oauthState.mode === 'auth') {
+	if (shell && oauthState.mode === 'auth') {
 		sendLoginResult(req, res, api.oauth.completeUpstreamAuth({ provider, oauthState, exchanged, base }))
 		return
 	}
-	if (oauthState.mode === 'login') {
+	if (shell && oauthState.mode === 'login') {
 		sendLoginResult(req, res, api.oauth.completeUpstreamLogin({
 			provider,
 			oauthState,
@@ -506,33 +559,36 @@ const oauthRoutes = Object.assign(Object.create(null), {
 	'/oauth/revoke': { handler: handleRevoke, logWarn: false }
 })
 
-const browserRoutes = Object.assign(Object.create(null), {
+const coreBrowserRoutes = Object.assign(Object.create(null), {
 	'/apps/connect': (req, res, { query }) => handleStaticConnect(req, res, query),
-	'/oauth/authorize': (req, res, { query }) => handleAuthorize(req, res, query),
-	'/oauth/authorize/consent': (req, res) => handleAuthorizeConsent(req, res),
-	'/oauth/verify': (req, res, { query }) => handleVerify(req, res, query),
-	'/oauth/callback': (req, res, { query }) => handleCallback(req, res, query)
+	'/oauth/callback': (req, res, { query, shell }) => handleCallback(req, res, query, { shell })
 })
 
-async function handleHttp (req, res, { pathname, rawPathname, url, query, token }) {
+const shellBrowserRoutes = Object.assign(Object.create(null), {
+	'/oauth/authorize': (req, res, { query }) => handleAuthorize(req, res, query),
+	'/oauth/authorize/consent': (req, res) => handleAuthorizeConsent(req, res),
+	'/oauth/verify': (req, res, { query }) => handleVerify(req, res, query)
+})
+
+async function handleHttp (req, res, { pathname, rawPathname, url, query, token, shell = true, rootToken = null }) {
 	if (pathname.startsWith('/api/')) {
-		await handleRest(req, res, { pathname: rawPathname || pathname, url, query, token })
+		await handleRest(req, res, { pathname: rawPathname || pathname, url, query, token, shell, rootToken })
 		return
 	}
-	if (pathname === '/.well-known/oauth-protected-resource' || pathname.startsWith('/.well-known/oauth-protected-resource/')) {
+	if (shell && (pathname === '/.well-known/oauth-protected-resource' || pathname.startsWith('/.well-known/oauth-protected-resource/'))) {
 		sendJson(res, api.oauth.getProtectedResourceMetadata(getBaseUrl(req), pathname))
 		return
 	}
-	if (
+	if (shell && (
 		pathname === '/.well-known/oauth-authorization-server' ||
 		pathname.startsWith('/.well-known/oauth-authorization-server/') ||
 		pathname === '/.well-known/openid-configuration' ||
 		pathname.startsWith('/.well-known/openid-configuration/')
-	) {
+	)) {
 		sendJson(res, api.oauth.getAuthServerMetadata(getBaseUrl(req)))
 		return
 	}
-	const oauthRoute = oauthRoutes[pathname]
+	const oauthRoute = shell ? oauthRoutes[pathname] : null
 	if (oauthRoute) {
 		try {
 			if (req.method !== 'POST') {
@@ -549,9 +605,9 @@ async function handleHttp (req, res, { pathname, rawPathname, url, query, token 
 		return
 	}
 	try {
-		const browserHandler = browserRoutes[pathname]
+		const browserHandler = coreBrowserRoutes[pathname] || (shell ? shellBrowserRoutes[pathname] : null)
 		if (browserHandler) {
-			await browserHandler(req, res, { query })
+			await browserHandler(req, res, { query, shell })
 			return
 		}
 		const providerMatch = pathname.match(/^\/providers\/([^/]+)\/(connect|consent)$/i)
