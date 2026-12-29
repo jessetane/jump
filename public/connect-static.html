@@ -263,6 +263,10 @@
 						showError(data.error || `Request failed (${res.status})`)
 						return
 					}
+					if (data.returnUrl) {
+						window.location.href = data.returnUrl
+						return
+					}
 					showSuccess(data.title, data.subtitle, data.detail)
 				} catch {
 					showError('Network error submitting credentials. Please try again.')

@@ -257,6 +257,23 @@ function buildSharesByAppId (userId, appId) {
 	return sharesByAppId
 }
 
+function normalizeReturnUrl (raw) {
+	if (raw === undefined || raw === null) return null
+	if (typeof raw !== 'string') {
+		throw httpError(400, 'returnUrl must be a relative path starting with /')
+	}
+	const trimmed = raw.trim()
+	if (!trimmed) return null
+	if (!/^\/(?!\/|\\)[^\x00-\x1f\x7f]*$/.test(trimmed)) {
+		throw httpError(400, 'returnUrl must be a relative path starting with /')
+	}
+	const parsed = new URL(trimmed, 'http://localhost')
+	if (parsed.origin !== 'http://localhost' || !/^\/(?!\/|\\)/.test(parsed.pathname)) {
+		throw httpError(400, 'returnUrl must be a relative path starting with /')
+	}
+	return `${parsed.pathname}${parsed.search}${parsed.hash}`
+}
+
 function listProviders (token, opts = {}) {
 	common.requireSession(token)
 	assertKeys(opts, [])
@@ -301,8 +318,8 @@ function get (token, opts = {}) {
 
 function connect (token, opts = {}, appUrl) {
 	const session = common.requireCapability(token, 'admin')
-	assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'docs', 'link'])
-	let { provider, type, name, credentials, baseUrl, appId, services, policy, docs, link } = opts
+	assertKeys(opts, ['provider', 'type', 'name', 'credentials', 'baseUrl', 'appId', 'services', 'policy', 'docs', 'link', 'returnUrl'])
+	let { provider, type, name, credentials, baseUrl, appId, services, policy, docs, link, returnUrl } = opts
 	provider = provider === undefined || provider === null ? null : requireValidProviderId(provider)
 	let appType = requireAppType(type)
 	let existingApp = null
@@ -327,6 +344,7 @@ function connect (token, opts = {}, appUrl) {
 	const cleanName = optionalString(name, 'name')
 	const appPolicy = policy !== undefined ? common.parseValidPolicy(policy) : null
 	const appDocs = docs !== undefined ? normalizeDocs(docs) : null
+	const appReturnUrl = normalizeReturnUrl(returnUrl)
 	const shouldLink = requireBoolean(link, 'link', true)
 	const normalizedAuth = credentials !== undefined ? normalizeCredentials(credentials) : null
 	if (!appType) {
@@ -368,6 +386,7 @@ function connect (token, opts = {}, appUrl) {
 			services: resolvedServices,
 			policy: appPolicy,
 			docs: appDocs,
+			returnUrl: appReturnUrl,
 			...(!appId && { link: shouldLink }),
 			ttl: 10 * 60 * 1000
 		})
@@ -391,6 +410,7 @@ function connect (token, opts = {}, appUrl) {
 			baseUrl: existingApp ? (existingApp.baseUrl || null) : validatedBase,
 			policy: appPolicy,
 			docs: appDocs,
+			returnUrl: appReturnUrl,
 			...(!appId && { link: shouldLink }),
 			ttl: 10 * 60 * 1000
 		})
@@ -398,6 +418,9 @@ function connect (token, opts = {}, appUrl) {
 			actionRequired: 'browser_flow',
 			connectUrl: `${common.resolveOrigin(appUrl)}/apps/connect?code=${encodeURIComponent(setupCode)}`
 		}
+	}
+	if (appReturnUrl !== null) {
+		throw httpError(400, 'returnUrl is only supported for browser and OAuth connect flows')
 	}
 	if (!provider) {
 		throw httpError(400, 'provider is required for static apps')
@@ -677,7 +700,8 @@ function submitStaticConnect (body = {}) {
 		provider: providerDef.id,
 		providerName: providerDef.name,
 		appName,
-		sessionName: activeSession.name || 'Current Session'
+		sessionName: activeSession.name || 'Current Session',
+		...(setup.returnUrl ? { returnUrl: setup.returnUrl } : {})
 	}
 }
 
@@ -782,6 +806,7 @@ function submitProviderConsent ({ providerName, code = null, reauthAppId: submit
 			name,
 			policy: setup.policy ?? null,
 			docs: setup.docs ?? null,
+			returnUrl: setup.returnUrl || null,
 			...(!reauthAppId && { link: shouldLink }),
 			ip
 		},
@@ -858,6 +883,7 @@ function completeConnect ({ provider, oauthState, exchanged }) {
 		providerName: provider.name,
 		account,
 		linked: shouldLink,
-		sessionName: session.name || 'Current Session'
+		sessionName: session.name || 'Current Session',
+		...(oauthState.returnUrl ? { returnUrl: oauthState.returnUrl } : {})
 	}
 }

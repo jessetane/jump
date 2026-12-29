@@ -364,6 +364,7 @@ function formatStaticConnectResult (result) {
 		...(linked !== undefined && { linked }),
 		appId: result.appId,
 		provider: result.provider,
+		...(result.returnUrl ? { returnUrl: result.returnUrl } : {}),
 		...copy
 	}
 }
@@ -411,7 +412,7 @@ async function handleVerify (req, res, query) {
 
 async function handleCallback (req, res, query) {
 	const base = getBaseUrl(req)
-	const { provider, oauthState, exchanged } = await api.oauth.exchangeUpstreamCallback({
+	const { provider, oauthState, exchanged, returnUrl } = await api.oauth.exchangeUpstreamCallback({
 		code: query.code,
 		error: query.error,
 		errorDescription: query.error_description,
@@ -419,6 +420,10 @@ async function handleCallback (req, res, query) {
 		base,
 		query
 	})
+	if (returnUrl) {
+		redirect(res, returnUrl)
+		return
+	}
 	if (oauthState.mode === 'auth') {
 		sendLoginResult(req, res, api.oauth.completeUpstreamAuth({ provider, oauthState, exchanged, base }))
 		return
@@ -433,7 +438,12 @@ async function handleCallback (req, res, query) {
 		}))
 		return
 	}
-	renderConnectResult(req, res, api.apps.completeConnect({ provider, oauthState, exchanged }))
+	const connectResult = api.apps.completeConnect({ provider, oauthState, exchanged })
+	if (connectResult.returnUrl) {
+		redirect(res, connectResult.returnUrl)
+		return
+	}
+	renderConnectResult(req, res, connectResult)
 }
 
 async function handleToken (req, res) {

@@ -121,7 +121,7 @@ For headless or embedded installations, pass a bearer token (from `create_sessio
 	* `revoke_session` - Revoke the current session, a specific session, or `allOthers`.
 	* `list_apps` - List connected and shared apps.
 	* `get_app` - Get an app (including pinned `docs`) if linked to the current session, or any owned/shared app with `audit`.
-	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy, pinned `docs`, and `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`).
+	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy, pinned `docs`, `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`), and `returnUrl` (for browser/OAuth flows).
 	* `update_app` - Update an app's name, `baseUrl`, static credentials, policy, or pinned `docs`.
 	* `disconnect_app` - Remove an app (and revoke its upstream OAuth token).
 	* `share_app` - Share an owned app with another user under an optional ceiling policy.
@@ -174,7 +174,7 @@ DELETE /api/sessions/:id                        # revoke session
 GET    /api/providers                           # list configured oauth app providers
 GET    /api/apps                                # list connected apps (audit)
 GET    /api/apps/:id                            # get app and pinned docs (linked or audit)
-POST   /api/apps                                # connect app (admin)
+POST   /api/apps                                # connect app (admin; optional returnUrl)
 PATCH  /api/apps/:id                            # update app (admin)
 DELETE /api/apps/:id                            # disconnect app (admin)
 POST   /api/links                               # link app to session (admin)
@@ -188,6 +188,8 @@ ALL    /api/:provider/*                         # streaming http proxy
 ```
 
 `ALL /api/:provider/*` is the streaming HTTP interface for scripting, code mode, etc. Send `Authorization: Bearer <token>` (using a session or scoped `create_session` token) and append the same relative or full `url` and query string you would pass to `<provider>_api`. Pass `X-Upstream-App: <id>` (stripped before forwarding) when multiple apps share a provider.
+
+For browser and OAuth connect flows (not inline static `credentials`), `POST /api/apps` also accepts a relative `returnUrl` (must start with `/`, rejecting `//` and `/\`). After credential submission, `POST /apps/connect` echoes `returnUrl` in its JSON response (and the browser form navigates to it), while `GET /oauth/callback` redirects to it with `302` (appending `?error=<error>` when upstream omits `code`, e.g. on cancellation, while keeping the setup code valid for retry).
 
 ## Security
 

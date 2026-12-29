@@ -32,7 +32,7 @@ const CONTROL_ACTIONS = Object.assign(Object.create(null), {
 	list_logs: { cap: null, handle: api.proxy.listLogs, props: ['sessionId', 'appId', 'provider', 'allowed', 'limit'] },
 	get_app: { cap: null, handle: api.apps.get, props: ['appId'] },
 	list_apps: { cap: 'audit', handle: api.apps.list, props: [] },
-	connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'docs', 'link'] },
+	connect_app: { cap: 'admin', handle: api.apps.connect, props: ['appId', 'provider', 'type', 'name', 'baseUrl', 'credentials', 'services', 'policy', 'docs', 'link', 'returnUrl'] },
 	disconnect_app: { cap: 'admin', handle: api.apps.disconnect, props: ['appId', 'revoke'] },
 	update_app: { cap: 'admin', handle: api.apps.update, props: ['appId', 'name', 'baseUrl', 'credentials', 'policy', 'docs'] },
 	share_app: { cap: 'admin', handle: api.apps.share, props: ['appId', 'account', 'provider', 'policy'] },
@@ -149,6 +149,7 @@ function buildControlTool (session) {
 		merge: { type: 'boolean', description: 'When action is link_login, set to true to merge an existing account into the current user if that login is already registered.' },
 		revoke: { type: 'boolean', description: 'When action is disconnect_app, set to false to remove locally without upstream revocation (defaults to true).' },
 		link: { type: 'boolean', description: 'When action is connect_app for a new app, link the connected app to the calling session (defaults to true; pre-populates the browser checkbox when using a browser flow).' },
+		returnUrl: { type: 'string', description: 'Optional relative path (starting with "/", rejecting "//" and "/\\") to return to after browser or OAuth connect completes.' },
 		allOthers: { type: 'boolean', description: 'When action is revoke_session, set to true to revoke all other sessions.' },
 		allowed: { type: 'boolean', description: 'When action is list_logs, filter logs by whether the request was allowed by policy.' },
 		limit: { type: 'number', description: 'When action is list_logs, maximum number of log entries to return (defaults to 100, max 1000).' }

@@ -499,14 +499,23 @@ function submitVerify ({ code, appIds, ip, ua }) {
 }
 
 async function exchangeUpstreamCallback ({ code, error, errorDescription, state: rawState, base, query = null }) {
+	const oauthState = db.states.consumeState(rawState, s => (
+		s.provider && (s.mode === null || s.mode === 'connect' || s.mode === 'auth' || s.mode === 'login') ? s : null
+	))
+	if (!oauthState) {
+		throw httpError(403, 'Invalid or expired OAuth state (CSRF verification failed). Please try connecting again.', { logDetail: 'GET /oauth/callback rejected: invalid or expired OAuth state' })
+	}
 	if (!code) {
 		const errorName = error || 'no code'
 		const detail = errorDescription ? `${errorName} (${String(errorDescription).slice(0, 200)})` : errorName
-		throw httpError(400, `OAuth Error: ${errorName}`, { logDetail: `GET /oauth/callback failed: upstream error=${detail}` })
-	}
-	const oauthState = db.states.consumeState(rawState)
-	if (!oauthState || !oauthState.provider || (oauthState.mode !== null && oauthState.mode !== 'connect' && oauthState.mode !== 'auth' && oauthState.mode !== 'login')) {
-		throw httpError(403, 'Invalid or expired OAuth state (CSRF verification failed). Please try connecting again.', { logDetail: 'GET /oauth/callback rejected: invalid or expired OAuth state' })
+		const logDetail = `GET /oauth/callback failed: upstream error=${detail}`
+		if ((oauthState.mode === 'connect' || oauthState.mode === null) && oauthState.returnUrl) {
+			console.warn(`[oauth] ${logDetail}`)
+			const target = new URL(oauthState.returnUrl, 'http://localhost')
+			target.searchParams.set('error', errorName)
+			return { returnUrl: `${target.pathname}${target.search}${target.hash}` }
+		}
+		throw httpError(400, `OAuth Error: ${errorName}`, { logDetail })
 	}
 	const provider = getProvider(oauthState.provider)
 	const callbackRole = (oauthState.mode === 'login' || oauthState.mode === 'auth') ? 'auth' : 'app'

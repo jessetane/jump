@@ -1292,8 +1292,10 @@ test('OAuth connect redirect and error responses emit safe [oauth] diagnostic lo
 			assert.equal((await req('GET', `/providers/google/connect?code=${setupCode}`)).status, 200, 'Account mismatch must not burn setupCode')
 			assert.equal((await req('GET', '/providers/google/connect?code=expired-or-missing')).status, 403)
 			assert.ok(warns.some(line => line.includes('[oauth] GET /providers/google/connect rejected: invalid or expired setup code')))
-			assert.equal((await req('GET', '/oauth/callback?error=invalid_scope&error_description=Bad+scope')).status, 400)
+			const errState = db.states.createState({ mode: 'connect', provider: 'google' })
+			assert.equal((await req('GET', `/oauth/callback?error=invalid_scope&error_description=Bad+scope&state=${errState}`)).status, 400)
 			assert.ok(warns.some(line => line.includes('[oauth] GET /oauth/callback failed: upstream error=invalid_scope (Bad scope)')))
+			assert.equal(db.states.getState(errState), null, 'upstream error callback must consume OAuth state')
 			assert.equal((await req('GET', '/oauth/callback?code=c&state=missing-state')).status, 403)
 			assert.ok(warns.some(line => line.includes('[oauth] GET /oauth/callback rejected: invalid or expired OAuth state')))
 			createTestSession({ account: 'conflict-email@example.com' })
@@ -1599,5 +1601,70 @@ test('QuickBooks OAuth app connect stores realm baseUrl, uses Basic token auth/r
 				assert.equal(noNameApp.account, '9130350003')
 			})
 		})
+	})
+})
+
+test('connect returnUrl validates relative paths and propagates through static and OAuth flows', async () => {
+	const { session } = createTestSession({ capabilities: ['admin'] })
+	for (const badReturn of ['https://evil.test/cb', '//evil.test/cb', '/\\evil.test', '/..//evil.test', '/a/..//evil.test', '/./\\evil.test', '/%2e%2e//evil.test', 123]) {
+		const badRes = await req('POST', '/api/apps', {
+			token: session.token,
+			body: { provider: 'retcheck', type: 'static', baseUrl: 'https://api.example.test', returnUrl: badReturn }
+		})
+		assert.equal(badRes.status, 400)
+	}
+	const inlineRes = await req('POST', '/api/apps', {
+		token: session.token,
+		body: { provider: 'retinline', type: 'static', baseUrl: 'https://api.example.test', credentials: { bearer: 'tok_inline' }, returnUrl: '/agents/a1/settings' }
+	})
+	assert.equal(inlineRes.status, 400)
+	const staticRes = await req('POST', '/api/apps', {
+		token: session.token,
+		body: { provider: 'retstatic', type: 'static', baseUrl: 'https://api.example.test', returnUrl: '/agents/a1/settings' }
+	})
+	assert.equal(staticRes.status, 201)
+	const staticCode = new URL(staticRes.data.connectUrl).searchParams.get('code')
+	const staticSubmit = await req('POST', '/apps/connect', {
+		headers: { accept: 'application/json', origin: baseUrl() },
+		body: { code: staticCode, provider: 'retstatic', baseUrl: 'https://api.example.test', credentials: { bearer: 'tok_ret' } }
+	})
+	assert.equal(staticSubmit.status, 200)
+	assert.equal(staticSubmit.data.returnUrl, '/agents/a1/settings')
+	const oauthRes = await req('POST', '/api/apps', {
+		token: session.token,
+		body: { provider: 'google', returnUrl: '/agents/café/日本語?tab=1' }
+	})
+	assert.equal(oauthRes.status, 201)
+	const oauthCode = new URL(oauthRes.data.connectUrl).searchParams.get('code')
+	const consentRes = await req('POST', '/providers/google/consent', {
+		headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+		body: new URLSearchParams({ code: oauthCode, app_name: 'Return Test Google' }).toString(),
+		redirect: 'manual'
+	})
+	const oauthState = new URL(consentRes.headers.get('location')).searchParams.get('state')
+	const cancelRes = await req('GET', `/oauth/callback?error=access_denied&error_description=User+cancelled&state=${oauthState}`, { redirect: 'manual' })
+	assert.equal(cancelRes.status, 302)
+	assert.equal(cancelRes.headers.get('location'), '/agents/caf%C3%A9/%E6%97%A5%E6%9C%AC%E8%AA%9E?tab=1&error=access_denied')
+	assert.equal(db.states.getState(oauthState), null, 'cancelled OAuth state must be consumed')
+	assert.equal((await req('GET', `/oauth/callback?error=access_denied&state=${oauthCode}`, { redirect: 'manual' })).status, 403)
+	assert.ok(db.states.getState(oauthCode), 'setupCode stays usable for retry after cancellation and wrong-mode callback')
+	const replayCancel = await req('GET', `/oauth/callback?error=access_denied&state=${oauthState}`, { redirect: 'manual' })
+	assert.equal(replayCancel.status, 403)
+	const retryConsent = await req('POST', '/providers/google/consent', {
+		headers: { origin: baseUrl(), 'content-type': 'application/x-www-form-urlencoded' },
+		body: new URLSearchParams({ code: oauthCode, app_name: 'Return Test Google' }).toString(),
+		redirect: 'manual'
+	})
+	assert.equal(retryConsent.status, 302)
+	const retryState = new URL(retryConsent.headers.get('location')).searchParams.get('state')
+	await withMockFetch(async (input, init, origFetch) => {
+		const u = typeof input === 'string' ? input : input.url
+		if (u === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'ya29.ret', token_type: 'Bearer' })
+		if (u === 'https://www.googleapis.com/oauth2/v2/userinfo') return Response.json({ email: 'return-url@example.com' })
+		return origFetch(input, init)
+	}, async origFetch => {
+		const cbRes = await origFetch(`${baseUrl()}/oauth/callback?code=g_ret&state=${retryState}`, { redirect: 'manual' })
+		assert.equal(cbRes.status, 302)
+		assert.equal(cbRes.headers.get('location'), '/agents/caf%C3%A9/%E6%97%A5%E6%9C%AC%E8%AA%9E?tab=1')
 	})
 })
