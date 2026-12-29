@@ -12,7 +12,7 @@ Giving agents access to APIs usually means installing or writing bespoke scripts
 	* **Static credentials** - Any HTTPS API at runtime using `Bearer`, `Basic`, custom HTTP `headers`, or `query` parameters.
 * **Code mode** - Agents reach for scripts automatically on loops, bulk queries, and large payloads. `jump` enables the handoff with its streaming proxy and short-lived, policy-scoped bearer tokens.
 * **Linking & sharing** - Link multiple apps to one session, fan one app across many sessions, or share apps with other users without exposing secrets.
-* **Request policies** - Attach ordered `allow`/`deny` rules matching HTTP method, origin, path, query and body to any app, share or session link.
+* **Request policies** - Attach ordered `allow`/`deny` rules matching HTTP method, origin, path, query and body — or MCP method, origin, path and params — to any app, share or session link.
 
 ## Install
 ```sh
@@ -55,6 +55,21 @@ control({
 	name: 'Stripe',
 	credentials: 'sk_live_...',
 	baseUrl: 'https://api.stripe.com'
+})
+
+// or connect an upstream MCP server (oauth with discovery/DCR, static credentials, or credentials: null)
+control({
+	action: 'connect_app',
+	provider: 'docs',
+	protocol: 'mcp',
+	name: 'Docs MCP',
+	baseUrl: 'https://mcp.example.com/mcp',
+	credentials: null,
+	policy: [
+		{ action: 'allow', methods: ['ping', 'tools/list'] },
+		{ action: 'allow', methods: ['tools/call'], params: { name: ['list_*', 'get_*'] } },
+		{ action: 'allow', methods: ['tools/call'], params: { name: 'search', arguments: { scope: 'public' } } }
+	]
 })
 
 // create a non-admin session for an embedded/untrusted agent (returns a bearer token)
@@ -134,7 +149,7 @@ const { session } = core.api.users.createSession({ userId: user.id, name: 'Runti
 ### MCP
 
 * `<provider>_http({ url, method?, body?, headers?, app? })` - Proxies an HTTP request to a linked upstream app.
-* `<provider>_mcp({ method, params?, app? })` - Proxies a JSON-RPC request (`tools/list`, `tools/call`, `resources/*`, `prompts/*`, `ping`) to a linked upstream MCP server (`protocol: "mcp"`).
+* `<provider>_mcp({ method, params?, app? })` - Proxies a JSON-RPC request (`tools/list`, `tools/call`, `resources/*`, `prompts/*`, `ping`) to a linked upstream MCP server (`protocol: "mcp"`). Policy rules match `methods` (case-sensitive MCP methods or `tools/*`/`resources/*`/`prompts/*`) and `params` (field map mirroring JSON-RPC params, or `null` for empty params; empty `tools/call` `arguments: {}` matches `arguments: null`), skipping `query`/`body` predicates. `tools/list` is allowed explicitly and filters out uncallable tools by default across policy layers (relaxing `params.arguments` at list time); set `filter: false` on a `tools/list` allow rule to opt out on that layer.
 * `control({ action, ... })` - Manages sessions, apps, shares, links, logins and usage logs. Actions are filtered by session capabilities (`[]` default worker for self/child session management and code mode, `["audit"]` for read-only visibility into sessions, apps and logs, `["admin"]` for full control):
 	* `whoami` - Current user, linked logins, session info and linked apps (shell-only).
 	* `list_sessions` - List active sessions (all sessions with `audit`/`admin`, or own + child sessions otherwise).
@@ -144,7 +159,7 @@ const { session } = core.api.users.createSession({ userId: user.id, name: 'Runti
 	* `revoke_session` - Revoke the current session, a specific session, or `allOthers`.
 	* `list_apps` - List connected and shared apps.
 	* `get_app` - Get an app (including pinned `docs`) if linked to the current session, or any owned/shared app with `audit`.
-	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy, pinned `docs`, `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`), and `returnUrl` (for browser/OAuth flows).
+	* `connect_app` - Connect an OAuth or static-credential upstream app (`protocol`: `"http"` default or `"mcp"`) with an optional app policy, pinned `docs`, `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, accepts `credentials: null` for unauthenticated MCP servers, or re-authenticates / rotates credentials for `appId`), and `returnUrl` (for browser/OAuth flows).
 	* `update_app` - Update an app's name, `baseUrl`, static credentials, policy, or pinned `docs`.
 	* `disconnect_app` - Remove an app (and revoke its upstream OAuth token).
 	* `share_app` - Share an owned app with another user (`account`/`provider` in shell mode, `userId` in headless mode) under an optional ceiling policy.
@@ -200,7 +215,7 @@ DELETE /api/sessions/:id                        # revoke session
 GET    /api/providers                           # list configured oauth app providers
 GET    /api/apps                                # list connected apps (audit)
 GET    /api/apps/:id                            # get app and pinned docs (linked or audit)
-POST   /api/apps                                # connect app (admin; optional returnUrl)
+POST   /api/apps                                # connect app (admin; optional protocol, returnUrl)
 PATCH  /api/apps/:id                            # update app (admin)
 DELETE /api/apps/:id                            # disconnect app (admin)
 POST   /api/links                               # link app to session (admin)
