@@ -112,6 +112,7 @@ function createProxyApi ({ db, common, providers, config = {} }) {
 		if (!urlCheck.allowed) {
 			throw httpError(403, urlCheck.reason)
 		}
+		let filterTools = false
 		for (const p of policies) {
 			if (p.error) {
 				throw httpError(403, `Policy violation: ${p.error}`)
@@ -122,12 +123,15 @@ function createProxyApi ({ db, common, providers, config = {} }) {
 				body: targetBody,
 				objectFormat,
 				contentType: targetContentType,
-				...('params' in extra ? { params: extra.params } : {})
+				...('params' in extra ? { params: extra.params } : {}),
+				...(extra.ignoreArguments ? { ignoreArguments: true } : {})
 			})
 			if (!check.allowed) {
 				throw httpError(403, `Policy violation: ${check.reason || p.fallbackMsg}`)
 			}
+			if (check.filter === true) filterTools = true
 		}
+		return { filterTools }
 	}
 	return { targetLink, targetAppId, upstreamApp, resolvedUrl, contentType, inspectsBody, checkTargetPolicy }
 }
@@ -153,28 +157,11 @@ async function resolveUpstreamCredentials (session, provider, targetLink, upstre
 	return resolvedCreds
 }
 
-async function runProxyCall ({ auth, providerName, url, method, app, headers, extraStrip = null }, fn) {
-	const session = common.requireSession(auth)
-	if (!providerName) {
-		throw httpError(400, 'provider is required')
-	}
-	if (!url) {
-		throw httpError(400, 'URL is required')
-	}
+async function withProxyLog ({ session, provider, method, resolvedUrl }, fn) {
 	const start = Date.now()
-	const normalizedMethod = normalizeMethod(method)
-	const baseHeaders = sanitizeCallerHeaders(headers, extraStrip)
-	const provider = providers.getProvider(providerName)
-	for (const [k, v] of Object.entries(provider.defaultHeaders || {})) {
-		if (!baseHeaders[k] || (k === 'accept' && baseHeaders[k].trim() === '*/*')) {
-			baseHeaders[k] = v
-		}
-	}
-	baseHeaders['user-agent'] ||= parseUserAgent(config.userAgent)
-	const timeoutMs = parsePositiveNumber(config.upstreamTimeoutMs, 'UPSTREAM_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
 	const logState = {
 		targetAppId: null,
-		resolvedUrl: String(url),
+		resolvedUrl,
 		allowed: false,
 		credentials: null,
 		requestId: null
@@ -187,7 +174,7 @@ async function runProxyCall ({ auth, providerName, url, method, app, headers, ex
 			sessionId: session.id,
 			appId: logState.targetAppId,
 			provider: provider.id,
-			method: normalizedMethod,
+			method,
 			url: logState.resolvedUrl,
 			allowed: logState.allowed,
 			status,
@@ -197,14 +184,37 @@ async function runProxyCall ({ auth, providerName, url, method, app, headers, ex
 		})
 	}
 	try {
-		const ctx = resolveUpstreamContext(session, provider, app, url, baseHeaders)
-		logState.targetAppId = ctx.targetAppId
-		logState.resolvedUrl = ctx.resolvedUrl
-		return await fn({ session, provider, normalizedMethod, baseHeaders, timeoutMs, ctx, logState, recordLog })
+		return await fn({ logState, recordLog })
 	} catch (err) {
 		recordLog(err.status || 502, err.message)
 		throw err
 	}
+}
+
+async function runProxyCall ({ auth, providerName, url, method, app, headers, extraStrip = null }, fn) {
+	const session = common.requireSession(auth)
+	if (!providerName) {
+		throw httpError(400, 'provider is required')
+	}
+	if (!url) {
+		throw httpError(400, 'URL is required')
+	}
+	const normalizedMethod = normalizeMethod(method)
+	const baseHeaders = sanitizeCallerHeaders(headers, extraStrip)
+	const provider = providers.getProvider(providerName)
+	for (const [k, v] of Object.entries(provider.defaultHeaders || {})) {
+		if (!baseHeaders[k] || (k === 'accept' && baseHeaders[k].trim() === '*/*')) {
+			baseHeaders[k] = v
+		}
+	}
+	baseHeaders['user-agent'] ||= parseUserAgent(config.userAgent)
+	const timeoutMs = parsePositiveNumber(config.upstreamTimeoutMs, 'UPSTREAM_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
+	return withProxyLog({ session, provider, method: normalizedMethod, resolvedUrl: String(url) }, async ({ logState, recordLog }) => {
+		const ctx = resolveUpstreamContext(session, provider, app, url, baseHeaders)
+		logState.targetAppId = ctx.targetAppId
+		logState.resolvedUrl = ctx.resolvedUrl
+		return await fn({ session, provider, normalizedMethod, baseHeaders, timeoutMs, ctx, logState, recordLog })
+	})
 }
 
 async function request (opts = {}, auth) {
@@ -398,44 +408,21 @@ async function mcp (opts = {}, auth) {
 			throw httpError(400, 'params.arguments must be an object')
 		}
 	}
-	const start = Date.now()
 	const provider = providers.getProvider(providerName)
 	const timeoutMs = parsePositiveNumber(config.upstreamTimeoutMs, 'UPSTREAM_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
-	const logState = {
-		targetAppId: null,
-		resolvedUrl: rpcMethod,
-		allowed: false,
-		credentials: null,
-		requestId: null
-	}
-	const recordLog = (status, error = null) => {
-		const safeError = typeof error === 'string' ? redactCredentialText(error, logState.credentials) : error
-		const safeRequestId = typeof logState.requestId === 'string' ? redactCredentialText(logState.requestId, logState.credentials) : null
-		db.logs.create({
-			userId: session.userId,
-			sessionId: session.id,
-			appId: logState.targetAppId,
-			provider: provider.id,
-			method: 'MCP',
-			url: logState.resolvedUrl,
-			allowed: logState.allowed,
-			status,
-			duration: Date.now() - start,
-			error: safeError,
-			requestId: safeRequestId
-		})
-	}
-	try {
+	return withProxyLog({ session, provider, method: 'MCP', resolvedUrl: rpcMethod }, async ({ logState, recordLog }) => {
 		const ctx = resolveUpstreamContext(session, provider, opts.app, '', {}, 'mcp')
+		let effectiveUrl = ctx.resolvedUrl
+		const formatLogUrl = targetUrl => `${targetUrl}#${toolName || rpcMethod}`
 		logState.targetAppId = ctx.targetAppId
-		logState.resolvedUrl = toolName ? `${ctx.resolvedUrl}#${toolName}` : `${ctx.resolvedUrl}#${rpcMethod}`
-		ctx.checkTargetPolicy(ctx.resolvedUrl, rpcMethod, undefined, '', { params })
+		logState.resolvedUrl = formatLogUrl(effectiveUrl)
+		let policyCheck = ctx.checkTargetPolicy(effectiveUrl, rpcMethod, undefined, '', { params })
 		logState.allowed = true
 		const credentials = await resolveUpstreamCredentials(session, provider, ctx.targetLink, ctx.upstreamApp)
 		logState.credentials = credentials
 		let upstreamStatus = 200
 		const result = await callUpstreamMcp({
-			url: ctx.resolvedUrl,
+			url: effectiveUrl,
 			credentials,
 			method: rpcMethod,
 			params,
@@ -448,15 +435,31 @@ async function mcp (opts = {}, auth) {
 				logState.requestId = requestId
 			},
 			onSameOriginRedirect: ({ url: nextUrl }) => {
-				ctx.checkTargetPolicy(nextUrl, rpcMethod, undefined, '', { params })
+				effectiveUrl = nextUrl
+				logState.allowed = false
+				logState.resolvedUrl = formatLogUrl(nextUrl)
+				policyCheck = ctx.checkTargetPolicy(nextUrl, rpcMethod, undefined, '', { params })
+				logState.allowed = true
 			}
 		})
+		if (rpcMethod === 'tools/list' && policyCheck.filterTools && Array.isArray(result?.tools)) {
+			result.tools = result.tools.filter(entry => {
+				if (!entry || typeof entry.name !== 'string' || !entry.name) return false
+				try {
+					ctx.checkTargetPolicy(effectiveUrl, 'tools/call', undefined, '', {
+						params: { name: entry.name },
+						ignoreArguments: true
+					})
+					return true
+				} catch (err) {
+					if (err.status === 403) return false
+					throw err
+				}
+			})
+		}
 		recordLog(upstreamStatus, null)
 		return result
-	} catch (err) {
-		recordLog(err.status || 502, err.message)
-		throw err
-	}
+	})
 }
 
 function parseLogLimit (limit) {

@@ -71,10 +71,13 @@ test('parseProviderTool parses _http and _mcp suffixes and rejects reserved/lega
 	assert.equal(parseProviderTool('users_mcp'), null)
 })
 
-test('policy validates and evaluates explicit MCP methods and params rules', () => {
+test('policy validates and evaluates explicit MCP methods, params, and filter rules', () => {
 	assert.equal(validatePolicy([{ action: 'allow', methods: ['tools/call'], params: { name: 'list_*', arguments: { filter: { status: 'open' } } } }]).valid, true)
 	assert.equal(validatePolicy([{ action: 'allow', methods: ['resources/*'], params: { uri: 'docs://public/**' } }]).valid, true)
 	assert.equal(validatePolicy([{ action: 'allow', methods: ['ping'], params: null }]).valid, true)
+	assert.equal(validatePolicy([{ action: 'allow', methods: ['tools/list'], filter: false }]).valid, true)
+	assert.equal(validatePolicy([{ action: 'allow', methods: ['tools/*'], filter: true }]).valid, true)
+	assert.equal(validatePolicy([{ action: 'allow', filter: false }]).valid, true)
 	assert.equal(validatePolicy([{ action: 'allow', methods: ['tool/call'] }]).valid, false)
 	assert.equal(validatePolicy([{ action: 'allow', methods: ['TOOLS/CALL'] }]).valid, false)
 	assert.equal(validatePolicy([{ action: 'allow', methods: ['PING'] }]).valid, false)
@@ -85,6 +88,10 @@ test('policy validates and evaluates explicit MCP methods and params rules', () 
 	assert.equal(validatePolicy([{ action: 'allow', params: { name: 'x' }, body: { a: 1 } }]).valid, false)
 	assert.equal(validatePolicy([{ action: 'allow', methods: ['tools/call'], params: {} }]).valid, false)
 	assert.equal(validatePolicy([{ action: 'allow', methods: ['tools/call'], params: { arguments: {} } }]).valid, false)
+	assert.equal(validatePolicy([{ action: 'deny', methods: ['tools/list'], filter: false }]).valid, false)
+	assert.equal(validatePolicy([{ action: 'allow', methods: ['tools/call'], filter: false }]).valid, false)
+	assert.equal(validatePolicy([{ action: 'allow', methods: ['tools/list'], filter: 'no' }]).valid, false)
+	assert.equal(validatePolicy([{ action: 'allow', methods: ['tools/list'], body: { a: 1 }, filter: false }]).valid, false)
 	const policy = [
 		{ action: 'allow', methods: ['ping', 'tools/list'] },
 		{ action: 'deny', methods: ['tools/call'], params: { name: 'delete_*' }, description: 'No deletes' },
@@ -96,7 +103,9 @@ test('policy validates and evaluates explicit MCP methods and params rules', () 
 	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'delete_item', arguments: {} } }).allowed, false)
 	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'send_email', arguments: { to: 'a@example.com' } } }).allowed, true)
 	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'send_email', arguments: { to: 'a@evil.test' } } }).allowed, false)
-	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'tools/list', params: {} }).allowed, true)
+	assert.deepEqual(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'tools/list', params: {} }), { allowed: true, filter: true })
+	assert.deepEqual(evaluatePolicy([{ action: 'allow', methods: ['tools/list'], filter: false }], { url: 'https://mcp.example.test/mcp', method: 'tools/list', params: {} }), { allowed: true, filter: false })
+	assert.deepEqual(evaluatePolicy(null, { url: 'https://mcp.example.test/mcp', method: 'tools/list', params: {} }), { allowed: true })
 	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'resources/read', params: { uri: 'docs://public/a' } }).allowed, true)
 	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'resources/read', params: { uri: 'docs://private/a' } }).allowed, false)
 	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'resources/list', params: {} }).allowed, false)
@@ -109,6 +118,11 @@ test('policy validates and evaluates explicit MCP methods and params rules', () 
 	assert.equal(evaluatePolicy([{ action: 'deny', params: { name: 'secret' } }, { action: 'allow' }], { url: 'https://mcp.example.test/mcp', method: 'GET' }).allowed, true)
 	assert.equal(evaluatePolicy([{ action: 'deny', description: 'disabled' }], { url: 'https://mcp.example.test/mcp', method: 'tools/list', params: {} }).allowed, false)
 	assert.equal(evaluatePolicy([{ action: 'deny', path: '/mcp' }, { action: 'allow' }], { url: 'https://mcp.example.test/mcp', method: 'tools/list', params: {} }).allowed, false)
+	assert.equal(evaluatePolicy([{ action: 'allow', methods: ['tools/call'], params: { name: 'send_email', arguments: { to: '*@example.com' } } }], { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'send_email' }, ignoreArguments: true }).allowed, true)
+	assert.equal(evaluatePolicy([{ action: 'allow', methods: ['tools/call'], params: { name: 'send_email', arguments: { to: '*@example.com' } } }], { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'delete_item' }, ignoreArguments: true }).allowed, false)
+	assert.equal(evaluatePolicy([{ action: 'deny', methods: ['tools/call'], params: { name: 'list_items', arguments: { dangerous: true } } }, { action: 'allow', methods: ['tools/call'], params: { name: 'list_items' } }], { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'list_items' }, ignoreArguments: true }).allowed, true)
+	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'delete_item' }, ignoreArguments: true }).allowed, false)
+	assert.equal(evaluatePolicy(policy, { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'list_items' }, ignoreArguments: true }).allowed, true)
 	assert.equal(evaluatePolicy([{ action: 'allow', methods: ['tools/call'], params: { name: 'send', arguments: null } }], { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'send', arguments: {} } }).allowed, true)
 	assert.equal(evaluatePolicy([{ action: 'allow', methods: ['tools/call'], params: { name: 'send', arguments: null } }], { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'send', arguments: null } }).allowed, true)
 	assert.equal(evaluatePolicy([{ action: 'allow', methods: ['tools/call'], params: { name: 'send', arguments: null } }], { url: 'https://mcp.example.test/mcp', method: 'tools/call', params: { name: 'send' } }).allowed, true)
@@ -207,7 +221,7 @@ test('static, unauthenticated, SSE, stateful session, and side-by-side HTTP/MCP 
 		assert.deepEqual(mcpResult(await mcp(session.token, 'github_http', { url: '/hello' })), { kind: 'http' })
 		assert.equal(seen.at(-1).headers.authorization, 'Bearer http_tok')
 		const listed = mcpResult(await mcp(session.token, 'github_mcp', { method: 'tools/list' }))
-		assert.deepEqual(listed.tools.map(t => t.name), ['list_items', 'delete_item'])
+		assert.deepEqual(listed.tools.map(t => t.name), ['list_items'])
 		assert.equal(seen.at(-1).headers.authorization, 'Bearer mcp_secret_tok')
 		const called = mcpResult(await mcp(session.token, 'github_mcp', { method: 'tools/call', params: { name: 'list_items', arguments: {} } }))
 		assert.deepEqual(JSON.parse(called.content[0].text), { called: 'list_items', auth: 'Bearer mcp_secret_tok' })
@@ -233,6 +247,41 @@ test('static, unauthenticated, SSE, stateful session, and side-by-side HTTP/MCP 
 		assert.match(blanketDeniedList.content[0].text, /MCP disabled/)
 		const blanketDeniedPing = await mcp(blanketDenyChild.session.token, 'github_mcp', { method: 'ping' })
 		assert.equal(blanketDeniedPing.isError, true)
+		const noListChild = mcpResult(await mcp(session.token, 'control', {
+			action: 'create_session',
+			name: 'no-tools-list',
+			linkAppIds: [mcpApp.id],
+			policy: [{ action: 'allow', methods: ['tools/call'], params: { name: 'list_*' } }]
+		}))
+		const noListRes = await mcp(noListChild.session.token, 'github_mcp', { method: 'tools/list' })
+		assert.equal(noListRes.isError, true)
+		assert.match(noListRes.content[0].text, /tools\/list/)
+		const unfilteredChild = mcpResult(await mcp(session.token, 'control', {
+			action: 'create_session',
+			name: 'unfiltered-blocked-by-parent',
+			linkAppIds: [mcpApp.id],
+			policy: [{ action: 'allow', methods: ['tools/list'], filter: false }, { action: 'allow' }]
+		}))
+		const stillFiltered = mcpResult(await mcp(unfilteredChild.session.token, 'github_mcp', { method: 'tools/list' }))
+		assert.deepEqual(stillFiltered.tools.map(t => t.name), ['list_items'])
+		const openInspectApp = mcpResult(await mcp(session.token, 'control', {
+			action: 'connect_app',
+			provider: 'inspectmcp',
+			protocol: 'mcp',
+			baseUrl: `${upstreamUrl}/mcp/basic`,
+			credentials: null,
+			link: false
+		})).app
+		const inspector = mcpResult(await mcp(session.token, 'control', {
+			action: 'create_session',
+			name: 'inspector',
+			linkAppIds: [openInspectApp.id],
+			policy: [{ action: 'allow', methods: ['tools/list'], filter: false }]
+		}))
+		const inspected = mcpResult(await mcp(inspector.session.token, 'inspectmcp_mcp', { method: 'tools/list' }))
+		assert.deepEqual(inspected.tools.map(t => t.name), ['list_items', 'delete_item'])
+		const inspectorCall = await mcp(inspector.session.token, 'inspectmcp_mcp', { method: 'tools/call', params: { name: 'list_items', arguments: {} } })
+		assert.equal(inspectorCall.isError, true)
 		const badMethod = await mcp(session.token, 'github_mcp', { method: 'initialize' })
 		assert.equal(badMethod.isError, true)
 		const logs = mcpResult(await mcp(session.token, 'control', { action: 'list_logs', provider: 'github' })).logs
@@ -772,13 +821,22 @@ test('MCP JSON-RPC follows 307/308 redirects, strips auth cross-origin, ignores 
 			const rawBody = await readBody(upReq)
 			const parsed = rawBody ? JSON.parse(rawBody) : null
 			if (upReq.url === '/mcp') {
-				upRes.writeHead(307, { location: '/mcp/' })
+				upRes.writeHead(307, { location: '/mcp/v2' })
 				upRes.end()
 				return
 			}
-			if (upReq.url === '/mcp/') {
+			if (upReq.url === '/mcp/v2') {
 				targetAuth = upReq.headers.authorization || null
 				sendJson(upRes, { jsonrpc: '2.0', id: parsed.id, result: { hop: 'same', method: upReq.method } })
+				return
+			}
+			if (upReq.url === '/mcp/list') {
+				upRes.writeHead(307, { location: '/mcp/list/v2' })
+				upRes.end()
+				return
+			}
+			if (upReq.url === '/mcp/list/v2') {
+				sendJson(upRes, { jsonrpc: '2.0', id: parsed.id, result: { tools: [{ name: 'public' }, { name: 'secret' }] } })
 				return
 			}
 			if (upReq.url === '/mcp/cross') {
@@ -787,7 +845,7 @@ test('MCP JSON-RPC follows 307/308 redirects, strips auth cross-origin, ignores 
 				return
 			}
 			if (upReq.url === '/mcp/302') {
-				upRes.writeHead(302, { location: '/mcp/' })
+				upRes.writeHead(302, { location: '/mcp/v2' })
 				upRes.end()
 				return
 			}
@@ -811,11 +869,27 @@ test('MCP JSON-RPC follows 307/308 redirects, strips auth cross-origin, ignores 
 				protocol: 'mcp',
 				baseUrl: `${upstreamUrl}/mcp`,
 				credentials: 'tok_redir',
-				policy: [{ action: 'deny', path: '/mcp/' }, { action: 'allow' }]
+				policy: [{ action: 'deny', path: '/mcp/v2' }, { action: 'allow' }]
 			}))
 			const blocked = await mcp(session.token, 'redirmcp_mcp', { method: 'ping' })
 			assert.equal(blocked.isError, true)
 			assert.match(blocked.content[0].text, /Policy violation/i)
+			const logsRes = await req('GET', '/api/logs?provider=redirmcp', { token: session.token })
+			assert.equal(logsRes.data.logs[0].allowed, false)
+			assert.equal(logsRes.data.logs[0].url, `${upstreamUrl}/mcp/v2#ping`)
+			mcpResult(await mcp(session.token, 'control', {
+				action: 'connect_app',
+				provider: 'redirlist',
+				protocol: 'mcp',
+				baseUrl: `${upstreamUrl}/mcp/list`,
+				credentials: 'tok_redir',
+				policy: [{ action: 'deny', path: '/mcp/list/v2', methods: ['tools/call'], params: { name: 'secret' } }, { action: 'allow' }]
+			}))
+			const listed = mcpResult(await mcp(session.token, 'redirlist_mcp', { method: 'tools/list' }))
+			assert.deepEqual(listed.tools, [{ name: 'public' }])
+			const listLogs = await req('GET', '/api/logs?provider=redirlist', { token: session.token })
+			assert.equal(listLogs.data.logs[0].allowed, true)
+			assert.equal(listLogs.data.logs[0].url, `${upstreamUrl}/mcp/list/v2#tools/list`)
 		})
 	})
 })

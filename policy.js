@@ -11,7 +11,7 @@ export {
 	validatePolicy
 }
 
-const ALLOWED_RULE_KEYS = new Set(['action', 'methods', 'origin', 'path', 'query', 'body', 'bodyType', 'params', 'description'])
+const ALLOWED_RULE_KEYS = new Set(['action', 'methods', 'origin', 'path', 'query', 'body', 'bodyType', 'params', 'filter', 'description'])
 const ALLOWED_HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
 const ALLOWED_MCP_METHODS = new Set(['tools/list', 'tools/call', 'resources/list', 'resources/read', 'prompts/list', 'prompts/get', 'ping'])
 const ALLOWED_MCP_METHOD_PATTERNS = new Set(['tools/*', 'resources/*', 'prompts/*'])
@@ -389,6 +389,20 @@ function validatePolicy (policy) {
 				if (paramsErr) return { valid: false, error: paramsErr }
 			}
 		}
+		if (rule.filter !== undefined) {
+			if (typeof rule.filter !== 'boolean') {
+				return { valid: false, error: `Rule at index ${i} filter must be a boolean` }
+			}
+			if (action !== 'allow') {
+				return { valid: false, error: `Rule at index ${i} filter is only valid on allow rules` }
+			}
+			if (hasHttpPayloadRule) {
+				return { valid: false, error: `Rule at index ${i} cannot combine filter with query/body` }
+			}
+			if (ruleMethods && !ruleMethods.some(m => matchMethod(m, 'tools/list', true))) {
+				return { valid: false, error: `Rule at index ${i} filter is only valid on rules matching "tools/list"` }
+			}
+		}
 		if (rule.description !== undefined && typeof rule.description !== 'string') {
 			return { valid: false, error: `Rule at index ${i} description must be a string` }
 		}
@@ -537,6 +551,10 @@ function evaluateRules (parsedPolicy, req = {}) {
 			const actualParams = isPlainObject(evalParams) ? evalParams : {}
 			if (rule.params === null) {
 				if (Object.keys(actualParams).length > 0) continue
+			} else if (req.ignoreArguments && Object.hasOwn(rule.params, 'arguments')) {
+				if (action === 'deny') continue
+				const { arguments: _ignored, ...rest } = rule.params
+				if (Object.keys(rest).length > 0 && !matchFieldMap(rest, actualParams, action)) continue
 			} else if (!matchFieldMap(rule.params, actualParams, action)) {
 				continue
 			}
@@ -548,7 +566,9 @@ function evaluateRules (parsedPolicy, req = {}) {
 			}
 		}
 		if (action === 'allow') {
-			return { allowed: true }
+			return reqMethod === 'tools/list'
+				? { allowed: true, filter: rule.filter !== false }
+				: { allowed: true }
 		}
 	}
 	return { allowed: false, reason: `Request did not match any allow rule for method "${reqMethod}" on "${req.url}"` }

@@ -85,6 +85,10 @@ const POLICY_SCHEMA = {
 				type: ['object', 'null'],
 				description: 'Optional MCP JSON-RPC params field-map constraint (nested plain object mirroring JSON params, e.g. { name: "search", arguments: { scope: "public" } } or { uri: "docs://public/**" }, or null to require empty params). For "tools/call", empty arguments ({}) normalize to absent so arguments: null matches omitted or empty arguments. Cannot be combined with query/body/bodyType or HTTP-only methods.'
 			},
+			filter: {
+				type: 'boolean',
+				description: 'Only valid on allow rules matching "tools/list". Defaults to true: strips tools from the tools/list response that cannot be called under any layer\'s policy (relaxing params.arguments since arguments are unknown until tools/call). Set filter: false on every active layer to return uncallable tools for inspection.'
+			},
 			description: {
 				type: 'string',
 				description: 'Optional human-readable label; returned as the error reason when a "deny" rule blocks a request.'
