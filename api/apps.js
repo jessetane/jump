@@ -1,12 +1,13 @@
 import * as common from './common.js'
 import * as db from '../db/index.js'
-import { RESERVED_PROVIDERS, isValidProviderId, getProvider, isOauthProviderAllowed, requireOauthProvider, parseGrantedServices, normalizeServiceSelections } from '../providers/index.js'
+import { RESERVED_PROVIDERS, isValidProviderId, getProvider, isOauthProviderAllowed, listOauthProviders, requireOauthProvider, parseGrantedServices, normalizeServiceSelections } from '../providers/index.js'
 import { resolveShareProvider } from '../sso.js'
 import { parsePolicy } from '../policy.js'
 import { validateBaseUrl } from '../net.js'
 import { HOP_BY_HOP_HEADERS, assertKeys, hasCapability, httpError, isPlainObject, optionalString, parseAccountSpec, requireBoolean, requireNonEmptyString } from '../util.js'
 
 export {
+	listProviders,
 	list,
 	get,
 	connect,
@@ -254,6 +255,17 @@ function buildSharesByAppId (userId, appId) {
 		})
 	}
 	return sharesByAppId
+}
+
+function listProviders (token, opts = {}) {
+	common.requireSession(token)
+	assertKeys(opts, [])
+	return {
+		providers: listOauthProviders('app').map(p => ({
+			id: p.id,
+			name: p.name
+		}))
+	}
 }
 
 function list (token, opts = {}) {

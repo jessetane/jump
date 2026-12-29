@@ -589,3 +589,15 @@ test('pinned app docs: connect, update, clear, browser connect UI, OAuth carry-o
 		for (const suffix of ['', '-wal', '-shm', '.key']) fs.rmSync(`${legacyDbPath}${suffix}`, { force: true })
 	}
 })
+
+test('GET /api/providers requires auth and returns configured OAuth app providers', async () => {
+	assert.equal((await req('GET', '/api/providers')).status, 401)
+	const { session } = createTestSession({ capabilities: [] })
+	const res = await req('GET', '/api/providers', { token: session.token })
+	assert.equal(res.status, 200)
+	assert.ok(Array.isArray(res.data.providers))
+	for (const p of res.data.providers) {
+		assert.deepEqual(Object.keys(p).sort(), ['id', 'name'])
+	}
+	assert.equal((await req('GET', '/api/providers?extra=1', { token: session.token })).status, 400)
+})

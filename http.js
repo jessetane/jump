@@ -111,6 +111,11 @@ const restResources = Object.assign(Object.create(null), {
 			}
 		}
 	},
+	providers: {
+		GET (req, res, { token, query }) {
+			sendJson(res, api.apps.listProviders(token, query))
+		}
+	},
 	apps: {
 		GET (req, res, { token, query }) {
 			sendJson(res, api.apps.list(token, query))

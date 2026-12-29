@@ -171,6 +171,7 @@ PATCH  /api/sessions/:id                        # update session
 DELETE /api/sessions/:id                        # revoke session
 
 # Apps, Links & Shares
+GET    /api/providers                           # list configured oauth app providers
 GET    /api/apps                                # list connected apps (audit)
 GET    /api/apps/:id                            # get app and pinned docs (linked or audit)
 POST   /api/apps                                # connect app (admin)
