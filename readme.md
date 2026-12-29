@@ -107,13 +107,16 @@ For headless or embedded installations, pass a bearer token (from `create_sessio
 }
 ```
 
+### Headless Mode
+Set `HEADLESS=1` to disable the Shell surface (client OAuth/discovery, `/oauth/authorize`, `/oauth/verify`, `/api/whoami`, `/api/logins`, `whoami`/`link_login`/`unlink_login`, and account-based sharing). In headless mode, `share_app`, `unshare_app`, and `/api/shares` take `userId` instead of `account`/`provider`. In either mode, setting `ROOT_TOKEN` enables `/api/users` (`POST /api/users`, `DELETE /api/users/:id`, `POST /api/users/:id/sessions`) for provisioning users and sessions.
+
 ## API
 
 ### MCP
 
 * `<provider>_api({ url, method?, body?, headers?, app? })` - Proxies an HTTP request to a linked upstream app.
-* `control({ action, ... })` - Manages sessions, apps, shares, links, logins and usage logs. Actions are filtered by session capabilities (`[]` default worker for self/child session management and code mode, `["audit"]` for read-only visibility into sessions, apps and logs, `["admin"]` for full control):
-	* `whoami` - Current user, linked logins, session info and linked apps.
+* `control({ action, ... })` - Manages sessions, apps, shares, links, logins (shell-only) and usage logs. Actions are filtered by session capabilities (`[]` default worker for self/child session management and code mode, `["audit"]` for read-only visibility into sessions, apps and logs, `["admin"]` for full control):
+	* `whoami` - Current user, linked logins, session info and linked apps (shell-only).
 	* `list_sessions` - List active sessions (all sessions with `audit`/`admin`, or own + child sessions otherwise).
 	* `get_session` - Get a session and its linked apps and policies.
 	* `create_session` - Mint a new bearer session (with optional `capabilities`, `ttl` in seconds, linked apps, and `policy`).
@@ -124,12 +127,12 @@ For headless or embedded installations, pass a bearer token (from `create_sessio
 	* `connect_app` - Connect an OAuth or static-credential upstream app with an optional app policy, pinned `docs`, `link` flag (defaults to `true` for the calling session; returns a browser setup URL when `credentials` are omitted, or re-authenticates / rotates credentials for `appId`), and `returnUrl` (for browser/OAuth flows).
 	* `update_app` - Update an app's name, `baseUrl`, static credentials, policy, or pinned `docs`.
 	* `disconnect_app` - Remove an app (and revoke its upstream OAuth token).
-	* `share_app` - Share an owned app with another user under an optional ceiling policy.
-	* `unshare_app` - Revoke an app share from a user.
+	* `share_app` - Share an owned app with another user (`account`/`provider` in shell mode, `userId` in headless mode) under an optional ceiling policy.
+	* `unshare_app` - Revoke an app share from a user (`account`/`provider` in shell mode, `userId` in headless mode).
 	* `link_app` - Attach an app to a session with an optional policy.
 	* `unlink_app` - Detach an app from a session.
-	* `link_login` - Link an additional sign-in provider to the current user (or merge an existing account with `merge: true`).
-	* `unlink_login` - Unlink a sign-in provider from the current user.
+	* `link_login` - Link an additional sign-in provider to the current user (or merge an existing account with `merge: true`, shell-only).
+	* `unlink_login` - Unlink a sign-in provider from the current user (shell-only).
 	* `list_logs` - Query proxied request audit logs.
 
 ### HTTP
@@ -158,9 +161,12 @@ POST   /providers/:provider/consent             # upstream oauth redirect
 
 # System & Identity
 GET    /api/health                              # health check
-GET    /api/whoami                              # session & linked apps info
-POST   /api/logins                              # link sign-in provider (admin)
-DELETE /api/logins/:id                          # unlink sign-in provider (admin)
+GET    /api/whoami                              # session & linked apps info (shell-only)
+POST   /api/logins                              # link sign-in provider (admin, shell-only)
+DELETE /api/logins/:id                          # unlink sign-in provider (admin, shell-only)
+POST   /api/users                               # create user (ROOT_TOKEN)
+DELETE /api/users/:id                           # delete user (ROOT_TOKEN)
+POST   /api/users/:id/sessions                  # create session for user (ROOT_TOKEN)
 
 # Sessions
 GET    /api/sessions                            # list sessions
@@ -180,7 +186,7 @@ DELETE /api/apps/:id                            # disconnect app (admin)
 POST   /api/links                               # link app to session (admin)
 DELETE /api/links?sessionId=...&appId=...       # unlink app from session (admin)
 POST   /api/shares                              # share app with user (admin)
-DELETE /api/shares?appId=...&account=...        # unshare app from user (optional provider, admin)
+DELETE /api/shares?appId=...&account=...        # unshare app from user (optional provider; userId in headless, admin)
 
 # Audit & Upstream Proxy
 GET    /api/logs                                # list usage logs (sessionId, appId, provider, allowed, limit)
@@ -194,7 +200,7 @@ For browser and OAuth connect flows (not inline static `credentials`), `POST /ap
 ## Security
 
 * **Storage** - Session tokens and auth codes are stored as SHA-256 digests; upstream credentials are encrypted at rest with AES-256-GCM (per-write HKDF-SHA256). Keys load from `$CREDENTIALS_DIRECTORY/<name>.key`, `ENCRYPTION_KEY`, or `<DB_PATH>.key` (`0600`), with rotation via `.old` or `<new>,<old>`.
-* **Auth & isolation** - Client sign-in uses OAuth 2.1 with S256 PKCE, `ALLOWED_REDIRECT_DOMAINS`, optional `OAUTH_PROVIDERS` role filtering (`auth` / `app`), and `SSO_DOMAINS` IdP pinning. Default sessions are restricted to their linked tools and can only mint narrower child sessions (subset of apps, inherited ceilings, capped TTL); `audit` grants read-only inspection across sessions, apps, and logs, and `admin` grants full control.
+* **Auth & isolation** - Client sign-in uses OAuth 2.1 with S256 PKCE, `ALLOWED_REDIRECT_DOMAINS`, optional `OAUTH_PROVIDERS` role filtering (`auth` / `app`), and `SSO_DOMAINS` IdP pinning. Default sessions are restricted to their linked tools and can only mint narrower child sessions (subset of apps, inherited ceilings, capped TTL); `audit` grants read-only inspection across sessions, apps, and logs, and `admin` grants full control. `ROOT_TOKEN` (when set) uses a constant-time digest check, only authorizes `/api/users` lifecycle endpoints, and returns `404` when unset.
 * **Upstream proxy** - Credentials are redacted from responses and logs and stripped across cross-origin redirects. Every hop blocks private/metadata IPs at DNS resolution, and app, share, parent ceiling, and session policies are each enforced independently.
 * **Deployment** - Binds to `127.0.0.1` by default and derives public URLs from `APP_URL` (or `Host` / loopback `X-Forwarded-*`). In production, set `APP_URL` or run behind a local reverse proxy that overwrites those headers, and supply the encryption key via systemd credentials or `ENCRYPTION_KEY`.
 
